@@ -47,7 +47,6 @@ logger = logging.getLogger(__name__)
 DEFAULT_MODEL = "claude-haiku-4-5"
 ESCALATION_MODEL = "claude-sonnet-4-6"
 DEFAULT_MAX_TOKENS = 4096
-DEFAULT_TEMPERATURE = 0.2
 
 # Per-investigation cap on how many times the agent may submit a malformed
 # verdict before we give up. The retry path is for transient mistakes
@@ -174,7 +173,6 @@ def investigate(
             response = client.messages.create(
                 model=model,
                 max_tokens=DEFAULT_MAX_TOKENS,
-                temperature=DEFAULT_TEMPERATURE,
                 system=system_blocks,
                 tools=tools_schema,
                 messages=messages,

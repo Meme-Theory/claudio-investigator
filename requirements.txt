@@ -2,7 +2,7 @@
 # This file exists so GitHub Actions can `pip install -r requirements.txt`
 # without resolving the editable install.
 
-anthropic>=0.39.0
+anthropic>=2.0,<3
 pydantic>=2.6
 requests>=2.31
 python-dotenv>=1.0
