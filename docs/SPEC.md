@@ -110,7 +110,7 @@ A recording is marked if a copy of it carries a generator's own label or a known
 | fewer | most releases | `ai` |
 | | disclosed, and the audio does not contradict it | `ai` |
 | | some releases; disclosed, though nothing was found in enough recordings; partly disclosed, unless nothing was found in enough recordings; on a list, unless the audio speaks against it | `likely_ai`, or `unclear` if a performer is documented |
-| | nothing found, performer documented, no disclosure | `likely_human` |
+| | no disclosure, nothing found, and either a performer is documented, or everything is from before 2023 and the artist is on no list | `likely_human` |
 | | anything else | `unclear` |
 
 The audio speaks against a list if recordings from the sample were checked and fewer than a tenth as many are marked. One clean recording is enough for that, because the check finds 96% of generated ones.

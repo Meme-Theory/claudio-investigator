@@ -134,8 +134,8 @@ def decide(artist: Artist, listings: list[Listing], findings: list[Finding]) -> 
             reason = "the artist says that AI had a part in it"
         elif listings and generated.value != "none found" and not against_lists:
             reason = f"on the word of {listed_on}" + (f", and {count}" if marked else " alone")
-        elif generated.value == "none found" and documents and disclosed.value == "none found":
-            return Answer("likely_human", "a documented performer, and no known fingerprint")
+        elif generated.value == "none found" and disclosed.value == "none found" and (documents or (not newer and not listings)):
+            return Answer("likely_human", "a documented performer, and no known fingerprint" if documents else generated.because)
         elif generated.value == "unclear":
             return Answer("unclear", generated.because)
         elif silent:

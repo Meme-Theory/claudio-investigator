@@ -234,6 +234,14 @@ def test_a_few_older_recordings_are_no_body_of_work():
     assert answers(artist, heard(artist, 3, 0)) == ("most releases", "ai")
 
 
+def test_nothing_newer_than_the_generators():
+    artist = an_artist(older=3, newer=0)
+    decision = decide(artist, [], [])
+    assert decision.verdict == ("likely_human", "everything was released before 2023")
+    assert answers(artist, listings=[ALLEGED]) == ("none found", "unclear")
+    assert answers(an_artist(older=3, newer=1))[1] == "unclear", "the new one has not been checked"
+
+
 def test_most_is_measured_against_everything_released():
     """Four older recordings and three newer ones, all three generated: that is less than half."""
     artist = an_artist(older=4, newer=3)
