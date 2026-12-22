@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from functools import cache
+from itertools import product
+
 import pytest
 
 from investigator.lists import Listing
@@ -81,10 +84,46 @@ def test_files_that_could_not_be_checked_count_for_neither_side():
     assert answers(artist, findings) == ("not enough audio", "unclear")
 
 
-def test_without_a_list_of_recordings_the_submitters_word_is_not_enough_for_ai():
+def test_without_a_list_of_recordings_the_submitters_word_is_no_evidence():
+    """Anyone can send generated files and a link to somebody else's page."""
     files = [Finding(Recording(f"File {i}", seconds=180, claimed=True), True, "") for i in range(6)]
-    assert answers(Artist(), files) == ("some releases", "likely_ai")
+    assert answers(Artist(), files) == ("unclear", "unclear")
+    assert "only the submitter says" in decide(Artist(), [], files).verdict.because
+    assert answers(Artist(), files, [ALLEGED])[1] == "likely_ai", "on the list's word"
     assert answers(Artist(), [Finding(f.recording, False, "") for f in files]) == ("not enough audio", "unclear")
+
+
+def test_no_evidence_counts_the_wrong_way_round():
+    """In every combination: a mark or a listing never helps the artist, a clean recording or live shows never hurt.
+
+    One exception: a clean recording can complete the three it takes to say "most releases".
+    """
+    scale = ["human", "likely_human", "unclear", "likely_ai", "ai"]
+    lists = [[], [ALLEGED], [PART], [QUOTE]]
+
+    @cache
+    def outcome(older: int, newer: int, shows: int, listed: int, marked: int, clean: int, chosen: int) -> tuple[int, str]:
+        artist = an_artist(older, newer, shows)
+        extra = [Finding(r, True, "") for r in artist.recordings[older + marked + clean :][:chosen]]
+        decision = decide(artist, lists[listed], heard(artist, marked, clean) + extra)
+        return scale.index(decision.verdict.value), decision.generated.value
+
+    for older, newer, shows, listed, marked, clean, chosen in product((0, 2, 5), (0, 1, 2, 3, 6), (0, 3), range(4), range(4), range(4), range(2)):
+        used = marked + clean + chosen
+        if used > newer:
+            continue
+        level, generated = outcome(older, newer, shows, listed, marked, clean, chosen)
+        state = (older, newer, shows, listed, marked, clean, chosen)
+        if clean:
+            assert outcome(older, newer, shows, listed, marked + 1, clean - 1, chosen)[0] >= level, f"a mark helps: {state}"
+        if listed:
+            assert level >= outcome(older, newer, shows, listed - 1, marked, clean, chosen)[0], f"a listing helps: {state}"
+        if shows:
+            assert level <= outcome(older, newer, 0, listed, marked, clean, chosen)[0], f"live shows hurt: {state}"
+        if used < newer:
+            assert outcome(older, newer, shows, listed, marked + 1, clean, chosen)[0] >= level, f"another mark helps: {state}"
+            after, then = outcome(older, newer, shows, listed, marked, clean + 1, chosen)
+            assert after <= level or (generated, then) == ("some releases", "most releases"), f"a clean recording hurts: {state}"
 
 
 # ---------- lists and disclosures ----------
@@ -107,6 +146,17 @@ def test_being_listed_is_no_proof():
     decision = decide(artist, [ALLEGED], heard(artist, 0, 3))
     assert "loved.music" in decision.generated.because
     assert any("does not know" in x for x in decision.for_a_person)
+
+
+def test_a_mark_does_not_weaken_a_listing():
+    artist = an_artist()
+    assert answers(artist, heard(artist, 1, 0), [ALLEGED]) == ("unclear", "likely_ai")
+    assert answers(artist, heard(artist, 1, 2), [ALLEGED]) == ("unclear", "likely_ai")
+    assert answers(artist, heard(artist, 1, 11), [ALLEGED]) == ("unclear", "unclear"), "that can be a false alarm"
+    assert answers(artist, heard(artist, 0, 1), [ALLEGED]) == ("not enough audio", "unclear"), "the audio speaks against it"
+    assert answers(artist, heard(artist, 0, 1, sampled=False), [ALLEGED])[1] == "likely_ai", "a file that the submitter chose does not"
+    old = an_artist(older=3, newer=0)
+    assert answers(old, listings=[ALLEGED]) == ("none found", "unclear"), "everything is from before the generators"
 
 
 def test_the_recordings_a_list_objects_to_come_first():

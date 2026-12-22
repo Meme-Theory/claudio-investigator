@@ -52,7 +52,7 @@ links and files -> artist and recordings -> known lists -> label and fingerprint
 - **The sample** is 12 recordings from 2023 or later, picked by a hash of the title. It is a random choice that is the same for everyone, so nobody can pick the recordings that speak for or against an artist.
 - A file is a copy of a recording if it has the same ISRC, or a matching title and the same length within three seconds. Of several copies, the one that shows most counts. Other files are shown and not counted.
 - Nothing proves that a submitted file is the released recording. Before an entry is published, someone compares the marked files with what the platforms play.
-- Without a page on Apple Music or in MusicBrainz there is no list of recordings. Files then count on the submitter's word, which is never enough for "most releases".
+- Without a page on Apple Music or in MusicBrainz there is no list of recordings. The files are still checked, but only the submitter says whose they are, so they give no verdict on the artist.
 
 ### Known lists
 
@@ -92,7 +92,7 @@ A recording is marked if a copy of it carries a generator's own label or a known
 1. A recording released before 2023 is clear unless its date is disputed. No generator the check knows existed then. If an artist has nothing newer, the answer is "none found". Marks in two or more such recordings give "unclear": the dates or the check must be wrong.
 2. "Most releases" needs three checked recordings from the sample, or all of them if the artist has fewer from 2023 or later. At least two recordings must be marked. And the share of marks in the sample, applied to everything from 2023 or later, must come to more than half of all the artist's recordings.
 3. "Some releases" needs two marked recordings, and a tenth of those checked so that false alarms do not add up. Someone listens to them before it is published.
-4. Fewer marks than that give "unclear" and go to a listener. A single mark never labels an artist.
+4. Fewer marks than that give "unclear" and go to a listener. A single mark never labels an artist. Marks in files that match no list of recordings give "unclear" too.
 5. Without marks, fewer than three checked recordings from the sample give "not enough audio". A single submitted file still gets an answer about that file.
 6. If enough was checked and nothing found, but the artist is on a list or released 20 recordings within a year, the answer is "unclear" and it goes to a listener, unless a performer is documented. Confirmed cases become training examples. That is how a new generator gets noticed.
 7. Otherwise "none found".
@@ -109,9 +109,13 @@ A recording is marked if a copy of it carries a generator's own label or a known
 | | anything else | `likely_human` |
 | fewer | most releases | `ai` |
 | | disclosed, and the audio does not contradict it | `ai` |
-| | some releases; disclosed, but nothing found in enough recordings; partly disclosed or on a list, with not enough audio to tell | `likely_ai`, or `unclear` if a performer is documented |
+| | some releases; disclosed, though nothing was found in enough recordings; partly disclosed, unless nothing was found in enough recordings; on a list, unless the audio speaks against it | `likely_ai`, or `unclear` if a performer is documented |
 | | nothing found, performer documented, no disclosure | `likely_human` |
 | | anything else | `unclear` |
+
+The audio speaks against a list if recordings from the sample were checked and fewer than a tenth as many are marked. One clean recording is enough for that, because the check finds 96% of generated ones.
+
+No evidence counts the wrong way round: a mark or a listing never moves the verdict towards `human`, and a clean recording or a live show never moves it towards `ai`, except where a third recording completes the minimum for "most releases". `tests/test_rule.py` checks this over every combination.
 
 ### Where the numbers come from
 

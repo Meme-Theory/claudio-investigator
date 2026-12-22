@@ -60,6 +60,7 @@ def decide(artist: Artist, listings: list[Listing], findings: list[Finding]) -> 
     needed = min(SAMPLED, len(newer)) or SAMPLED
     enough = len(sampled) >= needed
     silent = enough and not marked
+    against_lists = len(marked) < MARKED_SHARE * len(sampled)  # part of the sample was checked and is clean
     rate = 0 if older else most_in_a_year(newer)
     doubtful = not body_of_work and not documents and (bool(listings) or rate >= PROLIFIC)
 
@@ -67,7 +68,9 @@ def decide(artist: Artist, listings: list[Listing], findings: list[Finding]) -> 
     count = f"a generator's mark in {len(marked)} of {len(checked)} recordings checked"
     # The sample speaks for the recordings since 2023. The older ones are clear
     share = sum(f.generated is True for f in sampled) / len(sampled) * len(newer) / len(artist.recordings) if sampled else 0.0
-    if enough and share > 0.5 and len(marked) >= MARKED:
+    if marked and not artist.recordings:
+        generated = Answer("unclear", f"{count}, but only the submitter says that they are by this artist")
+    elif enough and share > 0.5 and len(marked) >= MARKED:
         generated = Answer("most releases", count)
     elif len(marked) >= max(MARKED, MARKED_SHARE * len(checked)):
         generated = Answer("some releases", count)
@@ -129,10 +132,12 @@ def decide(artist: Artist, listings: list[Listing], findings: list[Finding]) -> 
             reason = "the artist says so, though no known fingerprint was found"
         elif disclosed.value == "partly" and not silent:
             reason = "the artist says that AI had a part in it"
-        elif listings and generated.value == "not enough audio":
-            reason = f"on the word of {listed_on} alone"
+        elif listings and generated.value != "none found" and not against_lists:
+            reason = f"on the word of {listed_on}" + (f", and {count}" if marked else " alone")
         elif generated.value == "none found" and documents and disclosed.value == "none found":
             return Answer("likely_human", "a documented performer, and no known fingerprint")
+        elif generated.value == "unclear":
+            return Answer("unclear", generated.because)
         elif silent:
             return Answer("unclear", "no known fingerprint, which does not prove that a person made the recordings")
         else:

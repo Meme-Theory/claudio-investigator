@@ -91,7 +91,7 @@ def test_two_copies_of_a_recording_count_once(act, music, tmp_path):
 
 def test_an_artist_without_a_list_of_recordings(internet, music):
     _, text = claudio("artist", "https://www.youtube.com/@some.name", *files(music, 0, 1))
-    assert "likely_ai: some releases are generated" in text
+    assert "unclear: a generator's mark in 2 of 2 recordings checked, but only the submitter says that they are by this artist" in text
     assert "A link to the artist on Apple Music would give one" in text
     assert "loved.music lists artists by their Spotify page" in text
 
