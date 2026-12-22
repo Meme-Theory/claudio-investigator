@@ -43,8 +43,7 @@ entry.
 
 **Picking strategy:**
 
-- Use your own listening — the dev plan explicitly calls for "picker's choice
-  from your own listening."
+- Use your own listening.
 - Mix genres deliberately. 50 indie-rock artists would over-fit the
   calibration to one sound; pick across rock, hip-hop, electronic, jazz, folk,
   classical, world, etc.
