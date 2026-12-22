@@ -124,6 +124,7 @@ Computed with this code from Apple's song lists of 150 artists and the MusicBrai
 | Measure | Human, established | Human, new (the festival bill) | Listed as AI |
 |---|---|---|---|
 | five recordings or more from before 2023 | 45 of 45 | 3 of 30 | 0 of 75. The highest has 3 |
+| everything from before 2023 | 8 of 45 | 0 of 30 | 0 of 75 |
 | 20 recordings within a year, none from before 2023 | 0 of 45 | 0 of 30. The highest has 12 | 55 of 75 |
 | live shows or band memberships, of those MusicBrainz knows | 31 of 36 | 7 of 17 | 6 of 149. All six have releases from before 2023 |
 
@@ -133,7 +134,7 @@ Two marks, because the check wrongly reports one human recording in 180, and non
 
 `--record FOLDER` keeps one JSON file per artist, named after a platform ID. It holds the links, the IDs, the four answers and the verdict with their reasons, the listings, the sample, and for every checked recording its date, score, label, tag, SHA-256 and measurement. A later run on the same artist builds on it. The measurement is about 1 kB, and with it the recording is scored again by the current model, so a retrained model can be applied without the audio.
 
-The audio, its place on the submitter's computer, the free text in its tags, and codes in links that show who shared them are not kept. If there is no list of recordings, a file goes by its title tag, or by its name if it has none.
+The audio, its place on the submitter's computer, the free text in its tags, names in a label whose certificate is unknown, and codes in links that show who shared them are not kept. If there is no list of recordings, a file goes by its title tag, or by its name if it has none.
 
 ## The audio check
 
