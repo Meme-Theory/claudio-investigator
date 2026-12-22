@@ -94,7 +94,7 @@ def test_a_generators_own_label_settles_the_question(trust, tmp_path):
     google = Signer("Google LLC")
     trust(google)
     label = credentials.label(google.write(tmp_path / "a.wav", GENERATED))
-    assert label == credentials.Label("generated", "Some Program", "Google LLC", None)
+    assert label == credentials.Label("generated", "Some Program", "Google LLC", genuine=True)
     assert label.settles
     assert label.summary() == "signed label by Google LLC (Some Program) says generated"
 
@@ -104,6 +104,7 @@ def test_anyone_can_put_a_name_on_a_certificate(trust, tmp_path):
     label = credentials.label(Signer("Google LLC").write(tmp_path / "a.wav", GENERATED))
     assert label.says == "generated" and not label.settles
     assert "nothing shows that the certificate is genuine" in label.summary()
+    assert "Google" not in label.for_the_record().summary(), "a record repeats no name that nobody has verified"
 
 
 def test_a_labelling_service_only_passes_on_what_it_was_told(trust, tmp_path):
@@ -112,6 +113,17 @@ def test_a_labelling_service_only_passes_on_what_it_was_told(trust, tmp_path):
     label = credentials.label(service.write(tmp_path / "a.wav", GENERATED))
     assert (label.signer, label.settles) == ("Some Labelling Service", False)
     assert "passing on what a user said" in label.problem
+
+
+def test_a_damaged_label(trust, tmp_path):
+    google = Signer("Google LLC")
+    trust(google)
+    path = google.write(tmp_path / "a.wav", GENERATED)
+    content = bytearray(path.read_bytes())
+    content[content.index(b"c2pa.claim") + 40] ^= 255
+    path.write_bytes(content)
+    label = credentials.label(path)
+    assert label and not label.genuine and label.problem and not label.settles
 
 
 def test_a_file_that_was_changed_after_signing(trust, tmp_path):

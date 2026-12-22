@@ -66,7 +66,7 @@ class Evidence:
         if self.generated and recording.older:
             look_at = f"a generator's mark, though dated {recording.released}. The date or the check is wrong"
         elif not self.generated and (self.tag or (self.label and self.label.says)):
-            look_at = self.summary()
+            look_at = replace(self, label=self.label and self.label.for_the_record()).summary()
         return Finding(recording, self.generated, self.summary(), sampled, look_at)
 
 
@@ -121,7 +121,7 @@ def _row(e: Evidence, f: Finding) -> dict[str, Any]:
         "bar": round(result.bar, 2) if result else None,
         "closest_to": result.generator if result else None,
         "speed": round(result.speed, 4) if result and result.speed else None,
-        "label": asdict(e.label) if e.label else None,
+        "label": asdict(e.label.for_the_record()) if e.label else None,
         "tag": e.tag,
         "checked": e.checked,
         "sha256": e.sha256,

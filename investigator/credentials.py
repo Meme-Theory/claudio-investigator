@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import json
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import cache
 from pathlib import Path
 from typing import Any
@@ -38,7 +38,8 @@ class Label:
     says: str | None  # "generated", "partly generated", or None if it does not mention AI
     software: str  # the program that wrote it
     signer: str  # the organisation named in the certificate
-    problem: str | None  # why the label cannot be relied on, or None
+    genuine: bool  # the file is as it was signed, and the certificate is one we know
+    problem: str | None = None  # why the label cannot be relied on, or None
 
     @property
     def settles(self) -> bool:
@@ -49,6 +50,10 @@ class Label:
         says = f"says {self.says}" if self.says else "does not mention AI"
         doubt = f", but {self.problem}" if self.problem else ""
         return f"signed label by {self.signer} ({self.software}) {says}{doubt}"
+
+    def for_the_record(self) -> Label:
+        """Without names that nobody has verified. Whoever made the file can have written anything there."""
+        return self if self.genuine else replace(self, software="unverified program", signer="an unverified signer")
 
 
 @cache
@@ -68,15 +73,15 @@ def label(path: str | Path) -> Label | None:
             found = json.loads(reader.json()) if reader else None
     except c2pa.C2paError.NotSupported:
         return None
-    except c2pa.C2paError as e:
-        return Label(None, "unknown program", "unknown signer", f"it is damaged: {e}")
+    except c2pa.C2paError:
+        return Label(None, "unknown program", "an unknown signer", genuine=False, problem="it is damaged")
     return _read(found) if found else None
 
 
 def _read(found: dict[str, Any]) -> Label:
     manifest = found["manifests"][found["active_manifest"]]
     program = (manifest.get("claim_generator_info") or [{}])[0].get("name") or manifest.get("claim_generator")
-    signer = (manifest.get("signature_info") or {}).get("issuer") or "unknown signer"
+    signer = (manifest.get("signature_info") or {}).get("issuer") or "an unknown signer"
     codes = {status["code"] for status in found.get("validation_status") or []}
     if any("mismatch" in code for code in codes):
         problem = "the file was changed after it was signed"
@@ -90,7 +95,7 @@ def _read(found: dict[str, Any]) -> Label:
         problem = "the signer may only be passing on what a user said"
     else:
         problem = None
-    return Label(_says(found, manifest), program or "unknown program", signer, problem)
+    return Label(_says(found, manifest), program or "unknown program", signer, found["validation_state"] == "Trusted", problem)
 
 
 def _says(found: dict[str, Any], active: dict[str, Any]) -> str | None:

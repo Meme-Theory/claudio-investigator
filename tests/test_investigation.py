@@ -98,7 +98,7 @@ def test_an_artist_without_a_list_of_recordings(internet, music):
 
 def test_the_generators_own_label_is_enough_for_a_recording(act, music, monkeypatch):
     """Also when the fingerprint is one the check does not know."""
-    label = credentials.Label("generated", "Some Program", "Google LLC", None)
+    label = credentials.Label("generated", "Some Program", "Google LLC", genuine=True)
     monkeypatch.setattr(credentials, "label", lambda path: label)
     _, text = claudio("artist", SPOTIFY, *files(music, 3, 4, 5))
     assert "ai: most releases are generated" in text
@@ -170,6 +170,16 @@ def test_the_record_keeps_the_evidence(act, music, tmp_path):
     assert "who-shared-it" not in path.read_text() and str(music) not in path.read_text()
 
 
+def test_the_record_repeats_nothing_that_a_stranger_wrote(act, music, tmp_path, monkeypatch):
+    label = credentials.Label("generated", "Free text", "Somebody is a fraud", genuine=False, problem="nothing shows that the certificate is genuine")
+    monkeypatch.setattr(credentials, "label", lambda path: label)
+    _, text = claudio("artist", SPOTIFY, *files(music, 3), "--record", tmp_path)
+    assert "signed label by Somebody is a fraud" in text, "who runs the command may see it"
+    (path,) = tmp_path.iterdir()
+    assert "an unverified signer" in path.read_text()
+    assert "fraud" not in path.read_text() and "Free text" not in path.read_text()
+
+
 def test_the_record_is_built_on_and_judged_again_without_audio(act, music, tmp_path):
     claudio("artist", SPOTIFY, *files(music, 0), "--record", tmp_path)
     _, text = claudio("artist", APPLE, *files(music, 1, 2), "--record", tmp_path)
@@ -200,7 +210,7 @@ def test_a_measurement_survives_the_record(music):
 
 
 def test_check_shows_label_and_tag(music, monkeypatch):
-    monkeypatch.setattr(credentials, "label", lambda path: credentials.Label("generated", "Some Program", "Google LLC", None))
+    monkeypatch.setattr(credentials, "label", lambda path: credentials.Label("generated", "Some Program", "Google LLC", genuine=True))
     monkeypatch.setattr(credentials, "tags", lambda path: credentials.Tags(generator="Udio as its artist"))
     status, text = claudio("check", music / "New 3.wav")
     assert status == 0
