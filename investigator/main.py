@@ -2,7 +2,7 @@
 
 Subcommands:
   - check               Look for a generator's fingerprint in audio files. Local, no API key.
-  - gather              Phase 1 — dump raw API metadata for an artist, no agent.
+  - artist              From links and audio files to a verdict on an artist. No API key.
   - investigate         Phase 2 — full agent investigation, prints verdict JSON.
   - investigate-from-issue   Phase 3 — read ISSUE_BODY env, post comment + PR.
   - reinvestigate-all   Phase 4 — quarterly cron entry point.
@@ -41,6 +41,11 @@ def cli(verbose: bool) -> None:
         level=logging.DEBUG if verbose else logging.INFO,
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
     )
+    if not verbose:  # another try after a busy signal is routine. The last one's failure is reported
+        logging.getLogger("urllib3").setLevel(logging.ERROR)
+
+
+NEEDS_AUDIO = 'is not installed. Run: pip install -e ".[audio]"'
 
 
 @cli.command()
@@ -49,38 +54,74 @@ def cli(verbose: bool) -> None:
 def check(files: tuple[Path, ...], as_json: bool) -> None:
     """Look for the fingerprint of a known AI music generator in audio FILES.
 
-    Runs on this machine: no API key, and nothing is uploaded. "None found" does not prove that a
-    person made the recording. Exits with status 1 if a file could not be checked.
+    Also reads the signed label that some generators put into their files. Runs on this machine: no
+    API key, and nothing is uploaded. "None found" does not prove that a person made the recording.
+    Exits with status 1 if a file could not be checked.
     """
     try:
-        from . import audio
+        from . import record
     except ModuleNotFoundError as e:
-        raise click.ClickException(f'{e.name} is not installed. Run: pip install -e ".[audio]"') from e
+        raise click.ClickException(f"{e.name} {NEEDS_AUDIO}") from e
 
     failed = False
     for path in files:
-        try:
-            result = audio.check(path)
-        except audio.AudioError as e:
-            failed = True
-            row, line = {"error": str(e)}, f"could not be checked: {e}"
+        found = record.examine(path, today="")
+        failed |= found.generated is None
+        if as_json:
+            row = asdict(found.result) if found.result else {"error": found.error}
+            row |= {"label": asdict(found.label) if found.label else None, "tag": found.tag}
+            click.echo(json.dumps({"file": str(path), **row}))
         else:
-            row, line = asdict(result), result.summary()
-        click.echo(json.dumps({"file": str(path), **row}) if as_json else f"{path}: {line}")
+            click.echo(f"{path}: {found.summary()}")
     if failed:
         sys.exit(1)
 
 
 @cli.command()
-@click.argument("artist_name")
-@click.option("--spotify-id", help="Skip Spotify search and use this artist ID.")
-def gather(artist_name: str, spotify_id: str | None) -> None:
-    """Phase 1 — dump raw metadata. No agent, no verdict.
+@click.argument("sources", nargs=-1, required=True, metavar="LINK... [FILE...]")
+@click.option("--record", "folder", type=click.Path(file_okay=False, path_type=Path), help="Keep the artist's record in this folder, and build on what is there.")
+@click.option("--json", "as_json", is_flag=True, help="Print the record instead of a summary.")
+def artist(sources: tuple[str, ...], folder: Path | None, as_json: bool) -> None:
+    """Find out whether an artist's releases are AI-generated.
 
-    Used to verify that the data layer produces visibly different shapes for
-    known-AI vs known-human artists before wiring the agent.
+    Give a LINK to the artist's page on Apple Music, Spotify, YouTube, Deezer or MusicBrainz, and
+    audio FILES of their recordings. Without files, the command says which recordings to check. With
+    a name instead of a link, it lists the artists who have that name.
+
+    Needs no API key and uploads nothing. Exits with status 1 if a source or a file could not be read.
     """
-    raise NotImplementedError("Phase 1 — implement against tools/* once data layer lands.")
+    from .resolve import LinkError, candidates, is_link
+
+    links = [s for s in sources if is_link(s)]
+    files = [Path(s) for s in sources if not is_link(s)]
+    if not links:
+        if any(file.is_file() for file in files):
+            raise click.UsageError("add a link to the artist's page, or use `check` for files alone")
+        name = " ".join(sources)
+        try:
+            found = candidates(name)
+        except OSError as e:  # requests' exceptions are OSErrors
+            raise click.ClickException(f"Apple Music cannot be read: {e}") from e
+        click.echo("Which one? Run this again with a link:" if found else f"Apple Music has nobody called {name}.")
+        for row in found:
+            click.echo(f"  {row['name']:30s}  {row['genre']:20s}  {row['link']}")
+        return
+    if missing := [str(file) for file in files if not file.is_file()]:
+        raise click.UsageError(f"no such file: {', '.join(missing)}")
+
+    try:
+        from . import investigation
+    except ModuleNotFoundError as e:
+        raise click.ClickException(f"{e.name} {NEEDS_AUDIO}") from e
+    try:
+        result = investigation.run(links, files, folder)
+    except LinkError as e:
+        raise click.UsageError(str(e)) from e
+    click.echo(json.dumps(result.record, ensure_ascii=False, indent=2) if as_json else result.summary())
+    if folder and not result.saved:
+        click.echo("Not saved, because a source could not be read.", err=True)
+    if not result.complete:
+        sys.exit(1)
 
 
 @cli.command()
