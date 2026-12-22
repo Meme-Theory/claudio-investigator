@@ -25,8 +25,10 @@ from __future__ import annotations
 import contextlib
 from dataclasses import dataclass
 from functools import cache
+from hashlib import sha256
 from itertools import product
 from pathlib import Path
+from typing import NamedTuple
 
 import av
 import numpy as np
@@ -218,6 +220,12 @@ def model() -> dict[str, np.ndarray]:
         return {name: f[name] for name in f.files}
 
 
+@cache
+def model_version() -> str:
+    """Names the weights behind a score."""
+    return sha256(MODEL_PATH.read_bytes()).hexdigest()[:12]
+
+
 def score(rows: np.ndarray, weights: dict[str, np.ndarray] | None = None) -> tuple[np.ndarray, np.ndarray]:
     """For each row of features: log-odds of "some generator" against "human", and the closest generator."""
     weights = weights or model()
@@ -304,22 +312,37 @@ class Result:
         return f"generator fingerprint found, closest to {self.generator}{changed} ({scores})"
 
 
-def judge(level: np.ndarray, seconds: float = 0.0) -> Result:
-    """Score an average spectrum as it is, then at every speed it may have been changed from."""
+class Measurement(NamedTuple):
+    """What the check keeps of a recording: enough to judge it again after the model is retrained."""
+
+    rows: np.ndarray  # features at each of `speeds`
+    speeds: list[float]  # 1.0, then every speed the recording may have been changed from
+    seconds: float
+
+
+def measure(level: np.ndarray, seconds: float = 0.0) -> Measurement:
+    tried = [1.0, *speeds(level)]
+    return Measurement(np.stack([features(at_speed(level, s)) for s in tried]), tried, seconds)
+
+
+def judge(measured: Measurement) -> Result:
+    """Score a recording as it is, then at every speed it may have been changed from."""
     bar, speed_bar = float(model()["bar"]), float(model()["speed_bar"])
-    odds, closest = score(features(level)[None])
-    direct = float(odds[0])
-    if direct > bar:
-        return Result(True, direct, bar, str(closest[0]), 1.0, seconds)
-    if candidates := speeds(level):
-        odds, closest = score(np.stack([features(at_speed(level, s)) for s in candidates]))
-        i = int(odds.argmax())
-        if odds[i] > speed_bar:
-            return Result(True, float(odds[i]), speed_bar, str(closest[i]), float(candidates[i]), seconds)
-    return Result(False, direct, bar, None, None, seconds)
+    odds, closest = score(measured.rows)
+    if odds[0] > bar:
+        return Result(True, float(odds[0]), bar, str(closest[0]), 1.0, measured.seconds)
+    best = int(odds.argmax())
+    if best and odds[best] > speed_bar:
+        return Result(True, float(odds[best]), speed_bar, str(closest[best]), float(measured.speeds[best]), measured.seconds)
+    return Result(False, float(odds[0]), bar, None, None, measured.seconds)
+
+
+def listen(path: str | Path) -> Measurement:
+    """Measure an audio file. Raises AudioError if it cannot be scored."""
+    samples, seconds = load(path)
+    return measure(spectrum(samples), seconds)
 
 
 def check(path: str | Path) -> Result:
     """Look for a generator's fingerprint in one audio file. Raises AudioError if it cannot be scored."""
-    samples, seconds = load(path)
-    return judge(spectrum(samples), seconds)
+    return judge(listen(path))

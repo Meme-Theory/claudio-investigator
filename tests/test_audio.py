@@ -126,7 +126,7 @@ def test_recordings_without_treble_are_refused():
 
 
 def judged(samples: np.ndarray) -> audio.Result:
-    return audio.judge(audio.spectrum(samples.astype(np.float32)))
+    return audio.judge(audio.measure(audio.spectrum(samples.astype(np.float32))))
 
 
 def test_a_generators_comb_is_found():
