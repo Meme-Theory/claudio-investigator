@@ -5,6 +5,8 @@ These are pure-Python tests with no external deps — safe to run in any env.
 
 from __future__ import annotations
 
+import re
+
 from investigator.rubric import (
     REQUEST_ESCALATION_TOOL,
     SIGNAL_MARKERS,
@@ -13,6 +15,7 @@ from investigator.rubric import (
     SYSTEM_PROMPT,
     build_initial_prompt,
 )
+from investigator.schema import Evidence, Verdict
 
 
 def test_signal_markers_are_unique_and_kebab_case() -> None:
@@ -30,6 +33,23 @@ def test_submit_verdict_schema_markers_match_taxonomy() -> None:
     """
     schema_enum = SUBMIT_VERDICT_TOOL["input_schema"]["properties"]["markers"]["items"]["enum"]
     assert schema_enum == SIGNAL_MARKERS
+
+
+def test_every_marker_is_defined_and_categorized_in_the_prompt() -> None:
+    """A marker the prompt never explains gets flagged at random, and one the
+    prompt explains but the schema rejects costs a retry."""
+    table = SYSTEM_PROMPT.split("Independent signal categories")[1].split("Markers within ONE category")[0]
+    categorized = re.findall(r"`([a-z0-9-]+)`", table)
+    assert sorted(categorized) == sorted(SIGNAL_MARKERS)
+    for marker in SIGNAL_MARKERS:
+        assert f"  • `{marker}`" in SYSTEM_PROMPT, f"{marker} has no definition"
+
+
+def test_a_human_verdict_is_allowed_for_an_artist_who_shares_a_name() -> None:
+    evidence = [Evidence(source="musicbrainz", finding="three artists share this name")]
+    verdict = Verdict(verdict="human", confidence=0.90, evidence=evidence, reasoning="Named members.")
+    assert verdict.verdict == "human"
+    assert "A SHARED NAME IS NOT EVIDENCE" in SYSTEM_PROMPT
 
 
 def test_system_prompt_mentions_submit_verdict() -> None:

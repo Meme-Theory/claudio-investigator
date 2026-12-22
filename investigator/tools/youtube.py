@@ -242,11 +242,9 @@ def _fetch_recent_uploads(session, uploads_playlist_id: str, key: str) -> list[d
 
 
 # "Provided to YouTube by <DISTRIBUTOR>" is the canonical first line of
-# auto-generated Topic-channel video descriptions. Pulling it out per-upload
-# lets the agent see: which distributor delivered each track, whether the
-# whole channel comes from one distributor (squatter signature) or several
-# (real artist whose label has digital + sync deals across services), and
-# whether the ℗ copyright line names a real label vs. self-publishing.
+# auto-generated Topic-channel video descriptions. Pulling it out per-upload,
+# with the ℗ copyright line, lets the agent tell apart artists who share a name
+# and have been merged onto one channel.
 _PROVIDED_BY_RE = re.compile(r"Provided to YouTube by\s+(.+?)$", re.MULTILINE)
 _PCOPY_RE = re.compile(r"℗\s*(?:\d{4}\s+)?(.+?)$", re.MULTILINE)
 
@@ -393,12 +391,9 @@ def get_youtube_channel(identifier: str, **_: Any) -> dict:
 
     publish_dates = sorted(v["published_at"] for v in recent_videos if v.get("published_at"))
 
-    # Batch-dump / single-distributor signature aggregates. AI squatters
-    # routinely deliver an entire fake catalog through one distributor in a
-    # single upload day; real artists' catalogs are spread across release
-    # windows and (often) multiple distributors over their career. Surface
-    # these aggregates so the agent doesn't have to recompute them from the
-    # raw recent_uploads list.
+    # Who delivered the sampled uploads, and over how many days. These describe
+    # the channel; which distributor an artist uses says nothing about how the
+    # music was made.
     distributors = [v.get("distributor") for v in sample if v.get("distributor")]
     distributor_counts: dict[str, int] = {}
     for d in distributors:
@@ -438,7 +433,6 @@ def get_youtube_channel(identifier: str, **_: Any) -> dict:
         "recent_uploads_latest": publish_dates[-1] if publish_dates else None,
         "recent_uploads": sample,
         "anchor_video": anchor_video,
-        # Squatter-pattern aggregates (see SIGNAL_MARKERS::single-batch-dump).
         "distributor_counts": distributor_counts,
         "dominant_distributor": dominant_distributor,
         "distributor_concentration": round(distributor_concentration, 2),

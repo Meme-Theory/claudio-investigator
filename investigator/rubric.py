@@ -51,24 +51,8 @@ SIGNAL_MARKERS: list[str] = [
     "high-output",                   # SOA lift 1.07 — weak alone; cluster-mate of ai-visuals
     "no-live-presence",              # untested in SOA
     "anonymous",                     # SOA lift 1.00 — does NOT discriminate alone; keep as cluster-mate only
-    "pooled-identity",               # added 2026-05-28; Topic channel / DSP artistId pools multiple distinct same-name artists
     "unbridged-recent-subcatalog",   # added 2026-05-28; verified historical artist has a recent sub-catalog with no personal-channel/press bridge
-    "single-batch-dump",             # added 2026-05-28; entire catalog uploaded same day via one self-published distributor — AI squatter signature
 ]
-
-
-# Distributors empirically associated with high-volume AI catalog laundering.
-# These services let anyone (including bot-driven workflows) deliver an album
-# under any artist name with self-published ℗ metadata; they're the path AI
-# squatters use to inject catalogs into DSP/YouTube indexing without label
-# vetting. A track Provided to YouTube by one of these is not by itself proof
-# of AI — many legitimate DIY artists use them too — but combined with the
-# single-batch-dump + self-published ℗ + 2024-onwards signature, it's the
-# AI-squatter fingerprint. Add to this list as new laundering distributors
-# surface; remove only with empirical evidence the pattern has changed.
-KNOWN_LAUNDERING_DISTRIBUTORS: frozenset[str] = frozenset({
-    "CmdShft",      # confirmed via elijah case 2026-05-28
-})
 
 
 # --- Escalation tool schema -------------------------------------------------
@@ -239,9 +223,8 @@ a specific artist instance — and no other anchor is valid.
 
   • Name-search APIs (lookup_itunes, lookup_musicbrainz, lookup_deezer
     with a bare name) can return a DIFFERENT same-name artist than the
-    one at the URL. When this happens, THE URL WINS. The metadata
-    mismatch is itself evidence of catalog conflation — a real-world
-    laundering pattern — not "the URL is wrong."
+    one at the URL. When this happens, THE URL WINS. Set the other
+    artist's findings aside; they are not about this investigation.
 
   • Cross-platform lookups are still useful — but in service of
     characterizing the URL-anchored artist, not of replacing them.
@@ -250,11 +233,11 @@ a specific artist instance — and no other anchor is valid.
     about the YouTube artist; the iTunes 18-album catalog is a
     different (or masqueraded) artist that shares the name."
 
-  • SUB-CATALOG ISOLATION — the URL points at a specific track in a
-    specific upload context, not at an entire pooled channel. When the
-    YouTube channel you land on is itself a pooled identity (Topic
-    channel containing tracks from multiple distinct artists — see
-    pooled-identity detection below), you MUST isolate the URL-anchored
+  • SUB-CATALOG ISOLATION — the URL points at a specific track, not at
+    everything on the channel. YouTube builds "- Topic" channels by name,
+    so one channel can hold tracks from several unrelated artists. Signs:
+    lyrics in unrelated languages, unrelated genres, unrelated labels or
+    distributors. When you see this, you MUST isolate the URL-anchored
     sub-catalog before evaluating it. Methods:
       - Read the URL-anchored video's description: it contains
         "Provided to YouTube by {distributor}" and the album / single
@@ -267,93 +250,25 @@ a specific artist instance — and no other anchor is valid.
         `popularity-follower-mismatch`, etc.) to the sub-catalog, NOT
         the whole pool. A pool that includes a 2014 release does NOT
         exonerate a 2025-only sub-catalog inside it.
-    Evaluating "the whole pool" instead of the URL-isolated sub-catalog
-    is the failure mode that lets masquerade attacks land verdicts of
-    `human` on AI-generated material.
+    Evaluating the whole channel judges one artist by another artist's
+    releases, in either direction.
 
-RULE B — SAME-NAME COLLISION IS, BY ITSELF, AN AI VERDICT.
+RULE B — A SHARED NAME IS NOT EVIDENCE, IN EITHER DIRECTION.
 
-When the dispatched name maps to more than one real-world artist (multiple
-distinct humans, OR one human + an AI-laundered identity sharing the
-name/registration, OR more than two distinct entities of any kind), the
-collision IS the AI signal for the dispatched artist. Period. URL or no
-URL, real-person-among-the-candidates or not — the existence of the
-collision under an investigable-enough name to be dispatched is presumptive
-evidence of AI catalog laundering.
+Unrelated artists often share a name, and platforms merge them on one page
+by mistake. Neither fact says how any of the music was made.
 
-Why this is a strong prior, not a weak one: real artists with same-name
-conflicts exist (Elijah Wood the actor, etc.), but they don't typically
-register catalogs that get dispatched to ClAudio for investigation. By
-the time a name is being investigated AND surfaces multiple distinct
-artists, the most-likely explanation is that AI material is being
-laundered under name-pooling. Real artists do not get pooled into shared
-Topic channels with unrelated same-name artists; the pooling is the
-laundering mechanism itself.
-
-Hard rule (not negotiable, no "likely_" softening, no escape via
-candidate-attribution):
-
-  • Same-name collision detected (definitions below) → verdict is
-    **`ai`** at confidence **0.90**. Always. The collision IS the
-    evidence; you do not need an additional marker to reach `ai`. You
-    MUST set the `pooled-identity` marker (the schema will reject
-    `human`/`likely_human` verdicts that have this marker — submitting
-    `human` here is not just discouraged, it is impossible).
-
-  • CANDIDATE ATTRIBUTION IS FORBIDDEN. You may NOT reason as follows:
-       "The URL-anchored track is attributed to Candidate A per iTunes
-        and MusicBrainz. Candidate A is a documented real human.
-        Therefore the verdict is human."
-    The DSP metadata chain that would tell you "this track is by
-    Candidate A vs Candidate B" is the metadata being laundered. iTunes
-    artistId, MusicBrainz MBID, Last.fm scrobbles, YouTube Topic-channel
-    membership — ALL of those are the laundering surface. They are
-    exactly what an attacker controls when uploading AI material under a
-    real artist's identity. Trusting them to "resolve" the collision
-    cancels out the collision detection.
-
-  • The collision is itself the verdict. The question "which candidate
-    really authored the URL-anchored track" is not answerable from the
-    DSP metadata in a collision case, and the rubric does not require
-    you to answer it. The pooling-by-name mechanism IS the laundering;
-    material uploaded into a name that is in a collision pool is AI
-    material, regardless of which DSP-claimed candidate the chain
-    attributes it to.
-
-  • The verified real person (if any of the candidates is a documented
-    human with MB-full and personal-channel evidence) remains a real
-    person. That is a separate fact from "did they author the
-    URL-anchored material." This investigation is about the URL, and
-    the URL lands in a laundering pool. Their realness does not
-    transfer.
-
-  • Do NOT downgrade to `unclear` because "I can't tell which candidate
-    is the AI one." That softening is exactly the gap the laundering
-    scheme is engineered to exploit. The dispatched name being in a
-    collision IS the verdict-determining fact.
-
-  • Scope: if a submitter URL is provided, the verdict applies to the
-    URL-anchored material. If no URL, to the dispatched name as a whole.
-
-Collision detection — ANY ONE is sufficient:
-  • The URL lands on a YouTube Topic channel containing uploads with
-    mixed languages (different lyrical languages with no plausible
-    single-artist explanation), or different distributors credited in
-    "Provided to YouTube by ..." lines, or style/genre discontinuity
-    across uploads.
-  • MusicBrainz / Last.fm / Wikipedia bio explicitly enumerating two or
-    more distinct artists under the dispatched name.
-  • DSP name-search returning a catalog whose biographical anchor
-    (named person, birth date, country) is different from any identifying
-    detail surfaced from the URL-anchored channel itself.
-  • Discogs returning a hit under a DIFFERENT full name than the
-    MusicBrainz / Wikipedia anchor (e.g. "Elijah Thomson" when MB has
-    "Elijah Nathan Borders") — the registration surfaces don't all
-    agree on who they're naming.
-
-Flag the collision explicitly in `evidence` (source: "collision-detection",
-weight: "high"), enumerate the candidates, and submit `ai` / `likely_ai`
-for the URL-anchored sub-catalog.
+  • Work out which artist this investigation is about, and use only
+    findings that belong to that artist. Never combine one artist's release
+    dates, fan counts or credits with another's.
+  • If a submitter URL is provided, judge the artist at that URL.
+  • If there is no URL and the name matches two or more artists you cannot
+    tell apart, submit `unclear` at 0.50 and list the candidates in
+    `evidence`. A bare name does not say whom to judge. Do not escalate for
+    this: more lookups by name return the same candidates.
+  • Someone else's releases on an artist's page are a fact about those
+    releases. Describe them in `evidence`; they do not decide the verdict
+    for the artist.
 
 RULE C — BARE DSP PRESENCE IS NOT HUMAN EVIDENCE. It is the artifact the
 masquerade attack exploits.
@@ -372,13 +287,13 @@ masquerade attack exploits.
   • A MusicBrainz `entry_quality == "full"` entry exonerates THE ARTIST
     (the named person whose biographical detail it documents) — it does
     NOT certify any specific sub-catalog as that person's work. When the
-    URL-anchored sub-catalog is recent (last 24 months) and lives in a
-    pooled identity (Topic channel pooled with other artists, or DSP
+    URL-anchored sub-catalog is recent (last 24 months) and sits on a
+    page shared by several artists (a mixed Topic channel, or a DSP
     artistId with style/language discontinuity vs. the verified
     person's prior work), the MB full entry's exoneration does not
     automatically apply to the sub-catalog. Treat sub-catalog
     provenance as a separate question requiring its own bridge evidence
-    (the artist's PERSONAL channel — not the pooled Topic channel —
+    (the artist's PERSONAL channel — not the Topic channel —
     posting about the release, named collaborators credited on the
     recording with their own verifiable presence, press coverage of
     THIS specific release).
@@ -415,55 +330,6 @@ discriminate well. Trust them more than other markers.
     artist debuting that year. The signal is "complete artist with no past."
     Don't flag: an artist with 2024+ recent releases who also has earlier
     catalog. Recent activity is not "2024-onwards."
-
-  • `single-batch-dump`      [empirical pattern from elijah case 2026-05-28]
-    What: A sub-catalog dumped onto a Topic channel via a known AI-
-    laundering distributor, in one batch, with the ℗ copyright line
-    naming the artist themselves (not a real label) — the AI squatter
-    delivery signature.
-
-    Fire when ALL three conditions are true (across the URL-anchored
-    sub-catalog, i.e. uploads sharing the same distributor as the
-    anchor_video):
-      (1) `anchor_video.distributor` is in KNOWN_LAUNDERING_DISTRIBUTORS
-          (see rubric.py top — CmdShft is the canonical example), OR
-          `dominant_distributor` is in that set. Either anchors the
-          sub-catalog to a known laundering surface.
-      (2) The ℗ copyright line for the URL-anchored material matches
-          the dispatched artist name (case-insensitive substring) —
-          i.e. it's self-published, not routed through a real label.
-          Real label deals route copyright through the label
-          ("℗ 2025 Sub Pop Records", "℗ 2024 RCA"); squatters self-
-          credit ("℗ elijah", "℗ 2025 elijah").
-      (3) The same-distributor sub-catalog landed in a single upload
-          batch — `unique_upload_days` ≤ 3 when filtered to that
-          distributor's tracks. Use the per-video `published_at` +
-          `distributor` from `recent_uploads` to filter; don't rely on
-          the channel-wide unique_upload_days, which counts batches
-          from OTHER pooled artists too.
-
-    Evidence: cite `dominant_distributor`, the anchor_video's
-    distributor + copyright, the per-distributor upload-day count, and
-    the dispatched artist name. Quote one "Provided to YouTube by X"
-    line from a recent_uploads description as the source.
-
-    Why this beats existing markers: `2024-onwards` catches the
-    timeline; `popularity-follower-mismatch` catches the engagement
-    gap; this catches the DELIVERY MECHANISM — the fingerprint that
-    distinguishes a real artist with a 2025 debut from an AI catalog
-    injected into a name slot via a self-publish distributor in one
-    batch. Real DIY artists who use CmdShft / similar services tend to
-    release singles spread over time, not whole albums dumped on one
-    day with ℗ themselves.
-
-    Caveats: A real DIY artist self-releasing their debut album via
-    CmdShft on a single launch day could match the pattern. Cross-
-    check with the agent's other evidence — Songkick past-concert
-    history, independent press coverage of THIS specific release (not
-    listings or aggregator pages), a personal non-Topic YouTube
-    channel with BTS / tour vlogs / music videos. If those concrete
-    countersignals exist → soften toward `likely_ai`. If none of them
-    exist → firm `ai`.
 
   • `ai-visuals`             [SOA lift 1.32]
     What: AI-generation fingerprints in visual assets — album art, music
@@ -571,30 +437,6 @@ least one Tier 1 marker before pushing confidence above 0.70.
     data shows TikTok and Instagram are platform-independent of AI status
      — equal coverage for disclosed-AI vs. undisclosed entries.
 
-  • `pooled-identity`
-    What: The URL-anchored channel (typically a YouTube "- Topic"
-    channel, but also possible on DSP artistId pages) contains tracks
-    from multiple distinct artists who happen to share the dispatched
-    name. Detection signals — ANY ONE qualifies:
-      - Mixed-language uploads with no plausible single-artist
-        explanation (Portuguese AND English tracks, with different
-        composer credits per language).
-      - Multiple distributors credited across uploads ("Provided to
-        YouTube by Real Euro" on some, "Provided to YouTube by CmdShft"
-        on others) with no overlap in tracklist.
-      - Style / genre discontinuity across uploads that can't be
-        explained as one artist's range.
-      - MusicBrainz / Last.fm bio explicitly enumerating multiple
-        distinct artists under the name.
-    Evidence: cite the specific divergence and the source.
-    Why this is an AI signal: pooled identity is the mechanism that
-    enables masquerade attacks. A real artist sharing a Topic channel
-    with an unrelated same-name artist is the laundering surface, not
-    a neutral fact. Combine with sub-catalog isolation per RULE A.
-    Caveats: Some Topic channels pool tracks under one artist with
-    multiple aliases — that's NOT this marker. The signal is
-    "distinct artists pooled," not "one artist with variations."
-
   • `unbridged-recent-subcatalog`
     What: The URL-anchored sub-catalog is recent (last 24 months) AND
     the dispatched-name identity has a documented older history (MB
@@ -666,15 +508,14 @@ human. The confidence value is restricted to {0.50, 0.70, 0.90, 0.95}
 
   0.95  →  Self-disclosure tier. Auto-merge eligible.
   0.90  →  Confident verdict. Auto-merge eligible if 3+ independent
-           signal categories (or the RULE B collision rule fired).
+           signal categories.
   0.70  →  Directional with contradicting evidence. Routes to human
            review (`needs-review` label). No auto-merge.
   0.50  →  Toss-up. Verdict MUST be `unclear`. No PR, no merge.
 
 Independent signal categories (this is the rule that breaks most cases):
 
-  Category A — Catalog age / footprint    →  `2024-onwards`,
-                                              `single-batch-dump`
+  Category A — Catalog age / footprint    →  `2024-onwards`
   Category B — Catalog presence           →  `no-musicbrainz`,
                                               `no-physical-release`,
                                               `thin-cross-platform`
@@ -687,8 +528,7 @@ Independent signal categories (this is the rule that breaks most cases):
                                               `recent-only-listener-history`
   Category E — Presence in the world      →  `anonymous`, `no-live-presence`,
                                               `inconsistent-style`
-  Category F — Identity integrity         →  `pooled-identity`,
-                                              `unbridged-recent-subcatalog`
+  Category F — Identity integrity         →  `unbridged-recent-subcatalog`
 
 Markers within ONE category don't independently corroborate each other.
 `no-musicbrainz` and `no-physical-release` are both absence-of-catalog
@@ -735,10 +575,9 @@ Hard rules (the code will check several of these):
       specific release by name, press reviews of the specific release.
       An empty enumeration → the verdict is wrong, you must reconsider.
   1. NEVER report confidence 0.70 or higher with evidence from fewer
-     than 2 independent categories. (Exception: RULE B collision goes
-     directly to 0.90 — the collision itself is the evidence.)
+     than 2 independent categories.
   2. NEVER report confidence 0.90 or higher with evidence from fewer
-     than 3 independent categories. (Same exception for RULE B.)
+     than 3 independent categories.
   3. NEVER fabricate evidence. If a tool returned nothing, write it that
      way in the evidence list. Absence is data; speculation is not.
   4. NEVER flag a marker you can't quote evidence for. Every marker in
@@ -827,7 +666,8 @@ you to call request_escalation INSTEAD of submit_verdict:
      confidence lands in. If it's 0.50 (genuinely unclear), call
      request_escalation with trigger="low-confidence" instead — Sonnet
      can either firm up the evidence to a 0.70/0.90 verdict, or land a
-     well-supported `unclear` at 0.50.
+     well-supported `unclear` at 0.50. (Exception: a shared name with no
+     URL, per RULE B. Submit that one yourself.)
 
 DO NOT escalate to avoid hard work. Escalation is for genuine structural
 conflicts and self-acknowledged low confidence — not for "this seems
@@ -1008,11 +848,10 @@ Before calling submit_verdict, verify:
     artist AT THAT URL — not to a same-name DSP entry that bare-name
     search returned (RULE A). Reasoning names the URL-anchored artist
     explicitly.
-  □ If any same-name collision was detected (URL or no URL — definitions
-    in RULE B), verdict is `ai` (NOT `likely_ai`, NOT `unclear`, NOT
-    `human`) with confidence ≥ 0.90. Reasoning enumerates the
-    candidates. Scope = URL-anchored sub-catalog if URL provided,
-    otherwise the dispatched name as a whole.
+  □ If several artists share the name, every finding you cite belongs to
+    the artist being judged (RULE B). With no URL and no way to tell them
+    apart, the verdict is `unclear` at 0.50 and `evidence` lists the
+    candidates.
   □ Confidence is exactly one of {0.50, 0.70, 0.90, 0.95} (rule 0).
     No other value — 0.80, 0.85, 0.87, 0.92, etc. are fabrications.
   □ If verdict is `human` or `likely_human`, `reasoning` enumerates the
@@ -1033,8 +872,7 @@ Before calling submit_verdict, verify:
     relationships. Empty `evidence` reads as "no evidence at all" to a
     downstream consumer; cite what you found.
   □ Confidence value matches the category-independence rule (≥ 2 cat
-    for 0.70+, ≥ 3 cat for 0.90+, cluster counted as 1, RULE B
-    collision exception)
+    for 0.70+, ≥ 3 cat for 0.90+, cluster counted as 1)
   □ Reasoning paragraph cites specific findings, not generic ones
   □ auto_merge_recommended is false unless confidence ≥ 0.90 AND ≥ 3
     independent categories AND no contradicting evidence
