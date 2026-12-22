@@ -1,36 +1,32 @@
 # ClAudio Investigator
 
-Agent-driven public index of AI-generated music artists. GitHub-native: issues are submissions, Actions run investigations, PRs to `src/*.json` are how entries land. A Claude Haiku 4.5 agent owns each investigation via tool-use over free public music APIs.
+Public index of AI-generated music artists. GitHub-native: issues are submissions, Actions run investigations, PRs to `src/*.json` are how entries land. The audio decides whether a recording was generated. Metadata and a language model support that decision and never make it.
 
-**Spec of record:** `CLAUDIO_INVESTIGATOR_DEV_PLAN_1.md` at repo root. Everything below is a quick-reference; the dev plan is authoritative when they conflict.
+**Spec of record:** `docs/SPEC.md`. Everything below is a quick-reference; the spec is authoritative when they conflict.
 
 ## Current state
 
-Scaffolding complete (this session, 2026-05-17). No Phase code written yet.
-
-**Next:** Phase 0 — empirical priors EDA against the Soul Over AI corpus. No investigator code until Phase 0 deliverables exist (`analysis/marker_priors.json`, `analysis/calibration_set.json`, `docs/CALIBRATION_NOTES.md`).
-
-Phases (from dev plan §"Phased Implementation"):
-- **Phase 0** — EDA on Soul Over AI corpus → empirical marker weights + calibration set
-- **Phase 1** — Data layer (iTunes/MusicBrainz/Spotify tools, no agent)
-- **Phase 2** — Agent loop end-to-end, local CLI
-- **Phase 3** — GitHub Actions integration (issues → investigations → PRs)
-- **Phase 4** — Quarterly re-investigation, vision tool, methodology docs
-- **Phase 5** (deferred) — Audio classifier as tiebreaker tool
+- **Works:** the audio check on local files (`investigator/audio.py`), its frozen recordings and release gates (`analysis/audio/`, `tests.yml`), and the metadata agent behind `manual-investigate.yml`.
+- **Next:** resolve a link to an artist and recordings, known lists, generator credentials, the rule, the record. Order and details are in the spec.
+- **Not implemented:** `gather`, `investigate-from-issue`, `reinvestigate-all`. `investigate.yml` and `reinvestigate.yml` call the last two, so they fail when they run.
+- The metadata agent (`agent.py`, `rubric.py`, `budget.py`) goes when the workflow switches to the new steps. Until then, fix what breaks in it and don't extend it.
 
 ## Repo layout
 
 ```
-investigator/         # Python package (agent, tools, rubric, schema)
+investigator/         # Python package
+  audio.py            # the audio check; audio_model.npz holds its weights and bars
+  agent.py, rubric.py, budget.py, schema.py   # the metadata agent
   tools/              # one file per API (itunes, musicbrainz, deezer, ...)
 src/                  # curated per-artist records: one {slug}.json each
 dist/                 # generated artists.json (don't hand-edit)
 data/                 # investigations.jsonl — append-only run ledger (one JSON row per workflow run)
-analysis/             # Phase 0 EDA: SOA clone, eda.py, priors, calibration set
-scripts/              # one-shot maintenance scripts (backfill, etc.)
-.github/workflows/    # investigate / reinvestigate / build-index / manual-investigate
+analysis/             # Soul Over AI clone and its EDA (eda.py, priors, calibration set)
+  audio/              # frozen recordings behind the audio check, as measurements (no audio)
+scripts/              # audio_set.py (add recordings, train, report), backfill_ledger.py
+.github/workflows/    # manual-investigate / tests / build-index / investigate / reinvestigate
 tests/                # pytest, fixtures for offline tool tests
-docs/                 # SIGNALS.md (taxonomy), METHODOLOGY.md (public), CALIBRATION_NOTES.md
+docs/                 # SPEC.md, METHODOLOGY.md (public), SIGNALS.md (markers), CALIBRATION_NOTES.md
 ```
 
 ## Stack
@@ -40,10 +36,21 @@ docs/                 # SIGNALS.md (taxonomy), METHODOLOGY.md (public), CALIBRAT
 - `pydantic` v2 for schema
 - `requests` for HTTP, `python-dotenv` for local env
 - `click` for CLI entry (`python -m investigator.main ...`)
+- Audio check: PyAV, numpy, scipy (extra `audio`). Training it: scikit-learn (extra `analysis`)
 - pytest for tests
 - GitHub Actions for orchestration
 
 ## Key conventions
+
+### Audio check
+
+- **"No known fingerprint" is never reported as "human".** The check knows the generators it was trained on.
+- **Don't tune on the test half.** `scripts/audio_set.py report` and the gates in `tests/test_audio_set.py` use it. Choose settings by cross-validation on the training half, which `train` prints.
+- **Don't lower a gate to get a change through.** Gates are in the spec.
+- **`load`, `spectrum`, `speeds` and `features` in `audio.py` are frozen with the recordings.** `analysis/audio/*.npz` holds their output, so changing them means measuring every recording again, which needs the audio files. `inputs`, which scales those measurements for the model, can change freely: retrain afterwards.
+- **No audio, usernames or prompts in the repo.** Measurements, IDs, dates and licences only.
+
+### Metadata agent, ledger and records
 
 - **Model:** Haiku 4.5 ONLY for investigation. No Opus, no Sonnet — the rubric is supposed to work cheap.
 - **Prompt caching:** system prompt + tool schemas cached per investigation (they're stable).
@@ -78,17 +85,18 @@ the user has tokens for as of 2026-05-17):
 - `DISCOGS_TOKEN` — `lookup_discogs` (physical-release evidence is a strong human artifact path; without it we lose continuity-check (c)).
 - `LASTFM_API_KEY` — `get_lastfm_artist` (listener counts, listener-history curve).
 
-**Removed 2026-05-18:** Spotify. The Web API now requires the app owner to hold a Spotify Premium subscription. `popularity-follower-mismatch` runs on Deezer fans / Last.fm listeners instead; `suno-duration-cap` runs on Deezer top-track durations + YouTube video durations. The tool module is deleted (not commented out) and unregistered in `tools/__init__.py`.
+The audio check needs no key.
 
-**Not yet implemented:**
-- Vision tool (`analyze_album_art`) is Phase 4 — unregistered in `tools/__init__.py::_MODULES` until the runner actually performs the vision pass. Re-register when implemented.
+**No Spotify tool:** the Web API requires the app owner to hold a Spotify Premium subscription. `popularity-follower-mismatch` runs on Deezer fans and Last.fm listeners, `suno-duration-cap` on Deezer top-track durations and YouTube video durations.
+
+**Not implemented:** the vision tool (`analyze_album_art`). It stays unregistered in `tools/__init__.py::_MODULES`.
 
 ## Don'ts (project-specific traps)
 
 - **Don't add paid APIs.** Apple Music ($99/yr), Amazon Music, SoundCloud — all explicitly out of scope. Stay free-tier. Spotify removed itself from the free tier in 2026 — same reason.
 - **Don't silently swallow tool errors.** A real error (HTTP 403, auth failure, etc.) means a tool genuinely doesn't work for us — find the root cause and either fix the config or remove the tool from `tools/__init__.py::_MODULES`. Do NOT wrap raises in graceful-return decorators to clean up logs; that installs a permanent silent-failure mode.
-- **Don't add audio fingerprinting yet.** Phase 5, deferred. Don't pull it forward without a plan-update.
-- **Don't grow the marker set on a hunch.** Markers earn their place via EDA lift ratios (Phase 0). Adding a marker means re-running the calibration set.
+- **Don't let metadata settle a verdict on the audio.** Being new, undocumented or prolific raises suspicion and nothing more.
+- **Don't grow the marker set.** Markers belong to the metadata agent, which is on its way out.
 - **Don't let the agent loop run unbounded.** `budget.py` enforces 12 iterations / 20k tokens / $0.50 — never relax these in code, only via deliberate config.
 - **Don't auto-merge PRs below the configured threshold.** Default 0.90 confidence (open decision #1).
 
@@ -101,41 +109,35 @@ the user has tokens for as of 2026-05-17):
 - **Anonymity:** Public attribution under the user's real GitHub account. No proxy/rotation. Drop "alt account" framing wherever you find it.
 - **Removal flow:** Same issue tracker, `remove` label, agent re-investigates. Template at `.github/ISSUE_TEMPLATE/remove.yml`. `investigate.yml` triggers on both `investigate` and `remove`; `main.py::investigate-from-issue` routes by label.
 
-### Pending (deferred to the data or phase that will inform them)
+### Pending
 
-1. **Auto-merge threshold** (default 0.90) — re-tune after Phase 2 calibration-set confidence distribution lands.
-2. **Schema compatibility with Soul Over AI** — Phase 0 EDA will reveal which SOA fields are populated vs aspirational; settle then. Slug convention is already compatible.
-3. **Submission dedup window** (lean: short-circuit if existing entry <90d old) — settle once Phase 3 sees real submission cadence.
-4. **API response caching** (lean: 24h cache for MusicBrainz/Discogs, no cache for Spotify/YouTube) — Phase 1/2 engineering decision; settle when tools come online.
+1. **Auto-merge threshold** (default 0.90) — replaced by the rule in the spec when the workflow switches; until then it stays.
+2. **Schema compatibility with Soul Over AI** — settle with the new record format. Slug convention is already compatible.
+3. **Submission dedup window** (lean: short-circuit if existing entry <90d old) — settle once issues are wired up and real submissions come in.
+4. **API response caching** (lean: 24h cache for MusicBrainz/Discogs, no cache for YouTube) — settle when the resolve step is built.
 
-## Pre-flight checklist
-
-- [ ] API keys generated (Spotify, YouTube, Discogs, Last.fm, Genius)
-- [ ] Anthropic API key with billing
-- [ ] GitHub repo created under user's account, public, main protected
-- [ ] Secrets uploaded to Actions
-- [ ] Pending decisions tracked but not blocking; revisit at their owning phase
-- [ ] Phase 2 ground-truth test set (10 AI + 10 human) selected
-
-## Running things (once implemented)
+## Running things
 
 ```bash
-# Phase 0 EDA
-python analysis/eda.py
+pip install -e ".[dev,audio]"
+pytest
 
-# Phase 1 — raw metadata gather, no agent
-python -m investigator.main gather "Artist Name"
+# Audio check on local files; no key needed
+python -m investigator.main check song.mp3 other.m4a
 
-# Phase 2 — full agent investigation, local
+# Metadata agent; needs the keys above and spends API credit
 python -m investigator.main investigate "Artist Name"
 
-# Phase 3 — from a GitHub issue (used by Actions)
-python -m investigator.main investigate-from-issue
+# Audio model: measure new recordings, retrain, see results on the test half (extra: analysis)
+python scripts/audio_set.py add LISTING.csv NAME
+python scripts/audio_set.py train
+python scripts/audio_set.py unseen
+python scripts/audio_set.py report
 
-# Quarterly cron (Phase 4)
-python -m investigator.main reinvestigate-all
+# Soul Over AI statistics
+python analysis/eda.py
 ```
 
 ## Cost ceiling
 
-Per investigation: $0.50 hard kill, 12 iterations, 20k tokens, 2 vision passes. Median expected $0.03–0.10 at Haiku 4.5 pricing.
+Per agent investigation: $0.50 hard kill, 12 iterations, 20k tokens, 2 vision passes. Median expected $0.03–0.10 at Haiku 4.5 pricing.

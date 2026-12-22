@@ -1,69 +1,71 @@
 # ClAudio Investigator
 
-An agent-driven, GitHub-native public index of AI-generated music artists. A Claude Haiku 4.5 agent investigates each submitted artist using free music APIs (iTunes, Spotify, YouTube, MusicBrainz, Discogs, Deezer, Last.fm, Genius), renders a structured verdict with evidence and signal markers, and lands curated entries as PRs against `src/{slug}.json`.
+A public index of music artists whose releases are AI-generated, kept entirely on GitHub: issues are the submissions, Actions run the investigations, and this repository holds the code, the data and the record of every decision.
 
-Successor in spirit to [Soul Over AI](https://github.com/xoundbyte/soul-over-ai). Structurally a metadata-fingerprint engine — the issue tracker is the submission flow, Actions run the investigations, the repo is the product.
+The audio decides. Neural music generators leave a regular pattern in the sound they produce, and the audio check looks for it. Release dates, databases and listener counts can only raise suspicion, because a new human band looks the same there. The full design is in [`docs/SPEC.md`](docs/SPEC.md).
 
-## Status
+## Check a file
 
-Project genesis — scaffolding only. No investigation code is implemented yet. See `CLAUDIO_INVESTIGATOR_DEV_PLAN_1.md` for the full phased plan.
+```bash
+pip install -e ".[audio]"
+python -m investigator.main check song.mp3 other.m4a
+```
 
-| Phase | Goal | Status |
-|---|---|---|
-| 0 | EDA on Soul Over AI corpus, calibration set | pending |
-| 1 | Data layer (tools, no agent) | pending |
-| 2 | Agent loop end-to-end | pending |
-| 3 | GitHub Actions integration | pending |
-| 4 | Re-investigation cron, vision pass, methodology | pending |
-| 5 | Audio classifier (deferred) | deferred |
+```
+song.mp3: generator fingerprint found, closest to suno (score 9.1, bar 0.5)
+other.m4a: no known fingerprint (score -3.8, bar 0.5)
+```
 
-## How it works (intended)
+It runs on your own machine, needs no API key and uploads nothing. A song takes about half a second. `--json` prints one JSON object per file.
 
-1. Someone files an issue with the `investigate` label naming an artist.
-2. `investigate.yml` fires; the runner invokes the Claude Haiku 4.5 agent in `investigator/agent.py`.
-3. The agent picks which APIs to query through tool-use — iTunes for broad coverage, MusicBrainz for ground truth (absence is a signal), Spotify for velocity/popularity, YouTube for channel age, Discogs for physical-release presence, vision for album-art fingerprints.
-4. The agent submits a verdict (`ai | likely_ai | unclear | likely_human | human`) with confidence, markers, evidence, and reasoning.
-5. High-confidence verdicts auto-open a PR to `src/{slug}.json`. Mid-confidence get a `needs-review` label. Low-confidence stop at a comment.
-6. A quarterly cron re-investigates entries; verdicts can shift as new evidence accumulates.
+**"No known fingerprint" does not mean a person made it.** The check knows nine generator families: ACE-Step, ElevenLabs, Lyria, MiniMax, Mureka, Riffusion, Sonauto, Suno and Udio. How well it does on each, and what gets past it, is in [`analysis/audio/README.md`](analysis/audio/README.md).
 
-## Setup (local dev)
+## What works today
+
+| Part | State |
+|---|---|
+| Audio check on local files | works |
+| Frozen test recordings, checked on every change | works |
+| Metadata agent for an artist name (`manual-investigate.yml`) | in use until the steps below replace it. It hears no audio, so its verdict on a new act is a suspicion |
+| From a link to an artist-level answer with audio, known lists and disclosures | next, see [`docs/SPEC.md`](docs/SPEC.md) |
+| Submissions through the issue forms, quarterly re-checks | not yet |
+
+## Setup for development
+
+Python 3.12.
 
 ```bash
 python -m venv .venv
-.venv\Scripts\activate           # PowerShell
-pip install -e ".[dev,analysis]"
-cp .env.example .env             # fill in API keys
+source .venv/bin/activate        # Windows: .venv\Scripts\activate
+pip install -e ".[dev,audio]"    # add "analysis" to train the audio model
+pytest
 ```
 
-Required env vars:
+The metadata agent also needs API keys:
 
-- `ANTHROPIC_API_KEY`
-- `YOUTUBE_API_KEY`
-- `DISCOGS_TOKEN`
-- `LASTFM_API_KEY`
-- `GENIUS_TOKEN`
-
-(Spotify was removed 2026-05-18 — Web API now requires Premium. Deezer
-covers fan-count + track-duration signals instead.)
-
-See `.env.example` for the full list.
+```bash
+cp .env.example .env             # fill in the keys; the file says which are required
+python -m investigator.main investigate "Artist Name"
+```
 
 ## Repo layout
 
 ```
-investigator/         agent + tools + rubric + schema
-  tools/              one module per data source
+investigator/         the audio check, the metadata agent and its tools
+scripts/              audio_set.py: add recordings, train the audio model, report results
+analysis/audio/       the recordings behind the audio check, as measurements
+analysis/             Soul Over AI data and statistics
+data/                 investigations.jsonl, the record of agent runs
 src/                  curated per-artist records ({slug}.json)
 dist/                 generated artists.json (built, not edited)
-analysis/             Phase 0 EDA against Soul Over AI corpus
-.github/workflows/    investigate / reinvestigate / build-index
-docs/                 SIGNALS, METHODOLOGY, CALIBRATION_NOTES
-tests/                pytest + fixtures
+docs/                 SPEC, METHODOLOGY, SIGNALS, CALIBRATION_NOTES
+.github/workflows/    tests, manual-investigate, build-index, investigate, reinvestigate
+tests/                pytest and fixtures
 ```
 
 ## Methodology
 
-See `docs/METHODOLOGY.md` (drafted in Phase 4) for the public-facing explainer and `docs/SIGNALS.md` for the marker taxonomy.
+[`docs/METHODOLOGY.md`](docs/METHODOLOGY.md) explains for the public what the verdicts mean and how to contest one. The project follows [Soul Over AI](https://github.com/xoundbyte/soul-over-ai) in spirit and includes a copy of its data.
 
 ## License
 

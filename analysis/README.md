@@ -1,6 +1,7 @@
-# analysis/ — Phase 0 EDA
+# analysis/
 
-This directory is the home of the empirical-priors work that precedes any investigator code. Do Phase 0 here before writing anything in `investigator/`.
+- `audio/` holds the recordings behind the audio check, as measurements. It has its own [README](audio/README.md).
+- Everything else is Phase 0: statistics on the Soul Over AI list, which the metadata agent's markers are based on. The rest of this page is about that.
 
 ## Deliverables
 
