@@ -19,3 +19,7 @@ curl -H "User-Agent: ClAudioInvestigator/0.0.1 (https://github.com/Meme-Theory/c
 Naming convention: `{source}_{scenario}.json`. Scenarios cover both the happy
 path (artist found, populated) and absence (no results / no match) — tools must
 handle both cleanly because absence is a first-class signal.
+
+`stamped.png` is one pixel with a signed label. Its signer was made for the test, with a certificate
+that ended 20 seconds later, and DigiCert's public timestamp service dated the signature within them.
+`stamped.pem` holds the root certificates of both. Used by `tests/test_credentials.py`.
