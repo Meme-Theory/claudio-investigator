@@ -16,18 +16,50 @@ song.mp3: generator fingerprint found, closest to suno (score 9.1, bar 0.5)
 other.m4a: no known fingerprint (score -3.8, bar 0.5)
 ```
 
-It runs on your own machine, needs no API key and uploads nothing. A song takes about half a second. `--json` prints one JSON object per file.
+It runs on your own machine, needs no API key and uploads nothing. A song takes about half a second. `--json` prints one JSON object per file. Some generators also sign their files, and the check reads that label too.
 
 **"No known fingerprint" does not mean a person made it.** The check knows nine generator families: ACE-Step, ElevenLabs, Lyria, MiniMax, Mureka, Riffusion, Sonauto, Suno and Udio. How well it does on each, and what gets past it, is in [`analysis/audio/README.md`](analysis/audio/README.md).
+
+## Investigate an artist
+
+```bash
+python -m investigator.main artist LINK [FILE...]
+```
+
+`LINK` is the artist's page on Spotify, Apple Music, YouTube, Deezer or MusicBrainz. Without files, the command says which recordings to check, chosen at random. With files of them:
+
+```
+Example Artist
+  spotify 0ExampleArtist00000001, musicbrainz 0e7a4a5c-1111-4111-8111-111111111111, apple 1234567890
+  6 recordings from 2024 to 2025
+
+ai: most releases are generated
+
+  Was the audio generated?        most releases (a generator's mark in 3 of 3 recordings checked)
+  Is that disclosed?              none found (no statement by the artist in the sources read)
+  Is this page the artist's own?  own (MusicBrainz links it to one artist)
+  Is there a real performer?      unknown (no live shows, band memberships or older recordings found)
+
+Recordings checked
+  2024-08-02   3:12  Paper Boats: generator fingerprint found, closest to suno (score 8.4, bar 0.5)
+  2025-02-07   2:48  Glass Houses: generator fingerprint found, closest to suno (score 8.5, bar 0.5)
+  2025-09-12   3:31  Afterglow: generator fingerprint found, closest to suno (score 7.2, bar 0.5)
+
+For a person
+  Listen, and compare the files with what is published: Paper Boats, Glass Houses, Afterglow
+```
+
+It asks Apple, MusicBrainz and two published lists of AI artists about the links, needs no API key, and uploads no audio. `--record FOLDER` keeps the evidence in a JSON file and builds on it the next time. The rule behind the verdict, with the measurements behind its numbers, is in [`docs/SPEC.md`](docs/SPEC.md).
 
 ## What works today
 
 | Part | State |
 |---|---|
 | Audio check on local files | works |
+| Artist investigation from links and files | works on your own machine |
 | Frozen test recordings, checked on every change | works |
-| Metadata agent for an artist name (`manual-investigate.yml`) | in use until the steps below replace it. It hears no audio, so its verdict on a new act is a suspicion |
-| From a link to an artist-level answer with audio, known lists and disclosures | next, see [`docs/SPEC.md`](docs/SPEC.md) |
+| Metadata agent for an artist name (`manual-investigate.yml`) | in use until the artist investigation replaces it there. It hears no audio, so its verdict on a new act is a suspicion |
+| Reading an artist's own statements about using AI | next, see [`docs/SPEC.md`](docs/SPEC.md) |
 | Submissions through the issue forms, quarterly re-checks | not yet |
 
 ## Setup for development
@@ -51,7 +83,7 @@ python -m investigator.main investigate "Artist Name"
 ## Repo layout
 
 ```
-investigator/         the audio check, the metadata agent and its tools
+investigator/         the artist investigation, the audio check, the metadata agent and its tools
 scripts/              audio_set.py: add recordings, train the audio model, report results
 analysis/audio/       the recordings behind the audio check, as measurements
 analysis/             Soul Over AI data and statistics
@@ -73,3 +105,11 @@ tests/                pytest and fixtures
 - **Curated data** (`src/` and `dist/artists.json`) — Open Database License (ODbL) v1.0, with record contents under the Database Contents License (DbCL) v1.0. See `LICENSE-data`.
 
 Downstream uses of the database must attribute as: *"Contains information from ClAudio Investigator, made available under the Open Database License (ODbL)."*
+
+Data by others, each under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/):
+
+- [Soul Over AI](https://souloverai.com), a list of AI artists: a copy in `analysis/soul-over-ai/`, statistics on it in `analysis/`.
+- [loved.music AI artists](https://huggingface.co/datasets/VernonLovedMusic/loved-music-ai-artists), a list by the team of loved.music: read at every investigation, no copy here.
+- The [C2PA trust lists](https://github.com/c2pa-org/conformance-public): unchanged copies in `investigator/signers/`.
+
+The recordings behind the audio check come from several datasets. [`analysis/audio/README.md`](analysis/audio/README.md) names each with its licence.

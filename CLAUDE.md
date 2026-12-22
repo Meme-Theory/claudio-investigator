@@ -6,16 +6,23 @@ Public index of AI-generated music artists. GitHub-native: issues are submission
 
 ## Current state
 
-- **Works:** the audio check on local files (`investigator/audio.py`), its frozen recordings and release gates (`analysis/audio/`, `tests.yml`), and the metadata agent behind `manual-investigate.yml`.
-- **Next:** resolve a link to an artist and recordings, known lists, generator credentials, the rule, the record. Order and details are in the spec.
-- **Not implemented:** `gather`, `investigate-from-issue`, `reinvestigate-all`. `investigate.yml` and `reinvestigate.yml` call the last two, so they fail when they run.
-- The metadata agent (`agent.py`, `rubric.py`, `budget.py`) goes when the workflow switches to the new steps. Until then, fix what breaks in it and don't extend it.
+- **Works:** the artist investigation from links and files (`claudio artist`), the same check on files alone (`claudio check`), the frozen recordings and release gates behind it (`analysis/audio/`, `tests.yml`), and the metadata agent behind `manual-investigate.yml`.
+- **Next:** reading an artist's own disclosures, then `manual-investigate.yml` switches to the artist investigation. Details are in the spec.
+- **Not implemented:** `investigate-from-issue`, `reinvestigate-all`. `investigate.yml` and `reinvestigate.yml` call them, so they fail when they run.
+- The metadata agent (`agent.py`, `rubric.py`, `budget.py`, `tools/`) goes when the workflow switches. Until then, fix what breaks in it and don't extend it.
 
 ## Repo layout
 
 ```
 investigator/         # Python package
+  investigation.py    # one artist investigation: runs the steps below in order
+  resolve.py          # links -> artist and dated recordings
+  lists.py            # published lists of AI artists
+  web.py              # HTTP for these two, at the pace each service allows
+  credentials.py      # signed labels and tags in a file; signers/ holds the certificates it accepts
   audio.py            # the audio check; audio_model.npz holds its weights and bars
+  rule.py             # findings -> four answers and a verdict
+  record.py           # evidence from files, and the JSON file per artist that keeps it
   agent.py, rubric.py, budget.py, schema.py   # the metadata agent
   tools/              # one file per API (itunes, musicbrainz, deezer, ...)
 src/                  # curated per-artist records: one {slug}.json each
@@ -36,11 +43,20 @@ docs/                 # SPEC.md, METHODOLOGY.md (public), SIGNALS.md (markers), 
 - `pydantic` v2 for schema
 - `requests` for HTTP, `python-dotenv` for local env
 - `click` for CLI entry (`python -m investigator.main ...`)
-- Audio check: PyAV, numpy, scipy (extra `audio`). Training it: scikit-learn (extra `analysis`)
+- Artist investigation and audio check: PyAV, numpy, scipy, c2pa-python (extra `audio`). Training the audio model: scikit-learn (extra `analysis`)
 - pytest for tests
 - GitHub Actions for orchestration
 
 ## Key conventions
+
+### Artist investigation
+
+- **Look artists up by ID, never by name.** Where a source cannot tell which artist a page belongs to, ask for a better link.
+- **The numbers in `rule.py` come from measurements in the spec.** Change both together, and measure first.
+- **No verdict while a source cannot be read.** Wrap calls in `artist.reading(source)`, which notes the failure for the rule.
+- **Keep to each source's terms.** The table is in the spec, the pace is in `web.py`. Spotify, YouTube and Deezer give an ID from the link and nothing else.
+- **Submitters write tags and file names.** Of those, a record gets a title and fixed words for known generators, never a path, free text or a sharing code.
+- **No records of real artists in the repo** until the index opens. Tests use invented names.
 
 ### Audio check
 
@@ -85,7 +101,7 @@ the user has tokens for as of 2026-05-17):
 - `DISCOGS_TOKEN` — `lookup_discogs` (physical-release evidence is a strong human artifact path; without it we lose continuity-check (c)).
 - `LASTFM_API_KEY` — `get_lastfm_artist` (listener counts, listener-history curve).
 
-The audio check needs no key.
+`claudio artist` and `claudio check` need no key. `claudio artist` sends `MUSICBRAINZ_USER_AGENT` if it is set.
 
 **No Spotify tool:** the Web API requires the app owner to hold a Spotify Premium subscription. `popularity-follower-mismatch` runs on Deezer fans and Last.fm listeners, `suno-duration-cap` on Deezer top-track durations and YouTube video durations.
 
@@ -109,12 +125,15 @@ The audio check needs no key.
 - **Anonymity:** Public attribution under the user's real GitHub account. No proxy/rotation. Drop "alt account" framing wherever you find it.
 - **Removal flow:** Same issue tracker, `remove` label, agent re-investigates. Template at `.github/ISSUE_TEMPLATE/remove.yml`. `investigate.yml` triggers on both `investigate` and `remove`; `main.py::investigate-from-issue` routes by label.
 
+### Resolved 2026-12-22
+
+- **Record format:** our own, in the spec. Soul Over AI's schema has no place for evidence. IDs are kept per platform as there, so entries can be matched.
+- **API response caching:** none in the artist investigation. One takes about six calls, and lists have to be current.
+
 ### Pending
 
 1. **Auto-merge threshold** (default 0.90) — replaced by the rule in the spec when the workflow switches; until then it stays.
-2. **Schema compatibility with Soul Over AI** — settle with the new record format. Slug convention is already compatible.
-3. **Submission dedup window** (lean: short-circuit if existing entry <90d old) — settle once issues are wired up and real submissions come in.
-4. **API response caching** (lean: 24h cache for MusicBrainz/Discogs, no cache for YouTube) — settle when the resolve step is built.
+2. **Submission dedup window** (lean: short-circuit if existing entry <90d old) — settle once issues are wired up and real submissions come in.
 
 ## Running things
 
@@ -122,7 +141,10 @@ The audio check needs no key.
 pip install -e ".[dev,audio]"
 pytest
 
-# Audio check on local files; no key needed
+# An artist, from links and audio files; no key needed
+python -m investigator.main artist LINK [FILE...] [--record FOLDER]
+
+# Files alone; no key needed
 python -m investigator.main check song.mp3 other.m4a
 
 # Metadata agent; needs the keys above and spends API credit
