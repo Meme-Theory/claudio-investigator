@@ -1,6 +1,7 @@
 """CLI entry point for ClAudio Investigator.
 
 Subcommands:
+  - check               Look for a generator's fingerprint in audio files. Local, no API key.
   - gather              Phase 1 — dump raw API metadata for an artist, no agent.
   - investigate         Phase 2 — full agent investigation, prints verdict JSON.
   - investigate-from-issue   Phase 3 — read ISSUE_BODY env, post comment + PR.
@@ -15,6 +16,8 @@ from __future__ import annotations
 import json
 import logging
 import sys
+from dataclasses import asdict
+from pathlib import Path
 
 import click
 
@@ -38,6 +41,34 @@ def cli(verbose: bool) -> None:
         level=logging.DEBUG if verbose else logging.INFO,
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
     )
+
+
+@cli.command()
+@click.argument("files", nargs=-1, required=True, type=click.Path(path_type=Path))
+@click.option("--json", "as_json", is_flag=True, help="One JSON object per file.")
+def check(files: tuple[Path, ...], as_json: bool) -> None:
+    """Look for the fingerprint of a known AI music generator in audio FILES.
+
+    Runs on this machine: no API key, and nothing is uploaded. "None found" does not prove that a
+    person made the recording. Exits with status 1 if a file could not be checked.
+    """
+    try:
+        from . import audio
+    except ModuleNotFoundError as e:
+        raise click.ClickException(f'{e.name} is not installed. Run: pip install -e ".[audio]"') from e
+
+    failed = False
+    for path in files:
+        try:
+            result = audio.check(path)
+        except audio.AudioError as e:
+            failed = True
+            row, line = {"error": str(e)}, f"could not be checked: {e}"
+        else:
+            row, line = asdict(result), result.summary()
+        click.echo(json.dumps({"file": str(path), **row}) if as_json else f"{path}: {line}")
+    if failed:
+        sys.exit(1)
 
 
 @cli.command()
