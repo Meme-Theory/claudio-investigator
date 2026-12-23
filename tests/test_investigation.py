@@ -118,6 +118,24 @@ def test_a_performer_is_not_judged_by_somebody_elses_songs(internet, files):
     assert "ai: most releases are generated" in claudio("artist", OTHER_APPLE, *sent)[1]
 
 
+def test_generated_songs_under_the_name_of_a_band_that_stopped(act, files, tmp_path):
+    """The platforms put both on one page, and MusicBrainz follows them. The verdict is about the songs that are new."""
+    act.artist(MB, "Some Name", (SPOTIFY, APPLE, DEEZER), shows=3, in_year="2004")
+    act.album("111", "Some Name", [f"Old {i}" for i in range(5)], released="2004-05-17", seconds=SECONDS)
+    _, text = claudio("artist", SPOTIFY, *files(*SAMPLE[:3], marked=True), "--record", tmp_path)
+    assert "\nai: most releases are generated. This is about the songs since 2024-05-17. The rest can be another artist's: 5 songs from before 2023 and live shows in MusicBrainz (3)\n" in text
+    assert "11 songs from 2004 to 2024, 5 of them from before 2023\n" in text
+    assert "Nothing is known of this artist between 2004 and 2024-05-17" in section(text, "For a person"), "one of the shows can have been in December"
+    assert (kept(tmp_path)["verdict"], kept(tmp_path)["since"]) == ("ai", "2024-05-17")
+    assert kept(tmp_path)["ids"] == {"apple": "111"}, "what else MusicBrainz has can be the band's"
+    assert ENTRY in kept(tmp_path)["pages"] and DEEZER in kept(tmp_path)["pages"]
+
+    act.artist(MB, "Some Name", (SPOTIFY, APPLE, DEEZER), shows=3, in_year="2022")
+    _, text = claudio("artist", SPOTIFY, "--record", tmp_path)
+    assert "unclear: a body of work from before 2023, and signs of generated releases\n" in text, "MusicBrainz has learnt of shows since then"
+    assert kept(tmp_path)["since"] is None and kept(tmp_path)["ids"] == {"spotify": SPOTIFY[-22:], "apple": "111", "deezer": "5", "musicbrainz": MB}
+
+
 def test_a_person_who_compared_the_pages_can_say_so(act, tmp_path):
     act.artist(MB, "Some Name", (SPOTIFY,))
     status, text = claudio("artist", SPOTIFY, APPLE, "--same-artist", "--record", tmp_path)
@@ -245,8 +263,8 @@ def test_a_date_that_the_isrc_contradicts_is_shown(internet, files):
     internet.artist(MB, "Some Name", (SPOTIFY,))
     internet.recordings[MB] = [{"title": "New 0", "first-release-date": "2015", "length": SECONDS * 1000, "isrcs": ["USS1Z2400001"]}]
     _, text = claudio("artist", SPOTIFY, *files("New 0"))
-    assert "2015         0:20  New 0 (date disputed by its ISRC): no known fingerprint" in text
-    assert "Dated before 2023, but with ISRCs from later, so they count as new: New 0" in section(text, "For a person")
+    assert "2015         0:20  New 0 (date disputed): no known fingerprint" in text
+    assert "Dated before 2023, but with ISRCs from later or not on Apple Music until then, so they count as new: New 0" in section(text, "For a person")
 
 
 @pytest.mark.parametrize(
@@ -283,7 +301,7 @@ def test_the_record_keeps_the_evidence(act, files, tmp_path):
     (tmp_path / "something-else.json").unlink()
     found = kept(tmp_path)
     assert json.loads(shown) == found
-    assert (found["artist"], found["verdict"], found["because"]) == ("Some Name", "ai", "most releases are generated")
+    assert (found["artist"], found["verdict"], found["because"], found["since"]) == ("Some Name", "ai", "most releases are generated", None)
     assert found["ids"] == {"spotify": SPOTIFY[-22:], "musicbrainz": MB, "apple": "111"}
     assert (found["pages"], found["ties"]) == ({SPOTIFY: "given", ENTRY: "MusicBrainz", APPLE: "MusicBrainz"}, [])
     assert found["answers"]["generated"] == {"value": "most releases", "because": "a generator's mark in 2 of 3 songs checked"}
@@ -343,10 +361,10 @@ def test_the_name_on_the_pages_comes_before_the_one_in_the_record(act, tmp_path)
 
 def test_a_change_of_the_verdict_is_shown(act, files, tmp_path):
     """The songs that protect a performer come out again with a new date."""
-    act.album("111", "Some Name", [f"Old {i}" for i in range(6)], released="2010-01-01", seconds=SECONDS)
+    act.album("111", "Some Name", [f"Old {i}" for i in range(6)], released="2021-01-01", seconds=SECONDS)
     _, text = claudio("artist", SPOTIFY, "--record", tmp_path)
     assert "likely_human: a body of work from before 2023" in text and " it was " not in text
-    assert "12 songs from 2010 to 2024, 6 of them from before 2023\n" in text
+    assert "12 songs from 2021 to 2024, 6 of them from before 2023\n" in text
     act.songs["111"][1].clear()
     act.album("111", "Some Name", [f"{age} {i}" for i in range(6) for age in ("Old", "New")], seconds=SECONDS)
     _, text = claudio("artist", SPOTIFY, *files(*SAMPLE[:3], marked=True), "--record", tmp_path)
@@ -354,6 +372,17 @@ def test_a_change_of_the_verdict_is_shown(act, files, tmp_path):
     assert "it was likely_human: a body of work from before 2023\n" in text
     assert "Dated before 2023 in the record, but not on the pages now: Old 0, Old 1" in section(text, "For a person")
     assert kept(tmp_path)["releases"]["before_generators"] == 6
+
+
+def test_a_false_date_stays_disputed_when_the_song_is_gone(internet, tmp_path):
+    page = "https://music.apple.com/us/artist/1900000000"
+    internet.album("1900000000", "Some Name", [f"Old {i}" for i in range(9)], released="2015-05-17", number=1_900_000_001)
+    assert "9 songs from 2015\n" in claudio("artist", page, "--record", tmp_path)[1]
+    internet.songs["1900000000"][1].clear()
+    internet.album("1900000000", "Some Name", ["New"], number=1_900_000_002)
+    _, text = claudio("artist", page, "--record", tmp_path)
+    assert "10 songs from 2015 to 2024\n" in text and "no live shows, band memberships or body of older work found" in text
+    assert "Dated before 2023, but with ISRCs from later or not on Apple Music until then, so they count as new: 9, such as Old 0" in section(text, "For a person")
 
 
 def test_the_sample_follows_the_catalogue(act, files, tmp_path):
@@ -505,7 +534,7 @@ def test_two_records_for_one_artist_need_a_choice(act, tmp_path):
     assert status == 2 and "apple-111.json and spotify-0TestArtist00000000001.json are about the same artist now" in text and "222" not in text
 
 
-ROW = {"title": "New 0", "released": "2024-05-17", "seconds": 20, "isrcs": [], "link": None, "pages": [APPLE], "copies": []}
+ROW = {"title": "New 0", "released": "2024-05-17", "date_disputed": False, "seconds": 20, "isrcs": [], "link": None, "pages": [APPLE], "copies": []}
 COPY = {"label": None, "tag": None, "checked": "2026-12-01", "sha256": "", "seconds": 20, "measurement": None}
 
 

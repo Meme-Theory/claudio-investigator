@@ -134,8 +134,9 @@ def build(artist: Artist, decision: Decision, today: str) -> dict[str, Any]:
         "artist": artist.name,
         "verdict": decision.verdict.value,
         "because": decision.verdict.because,
+        "since": decision.since,  # if the verdict is only about the songs from that day on
         "investigated": today,
-        "ids": artist.ids,
+        "ids": artist.ids_since_the_silence if decision.since else artist.ids,
         "pages": {page.link: because for page, because in pages.items()},
         "ties": [
             {"because": tie.because, "pages": [page.link for page in tie.pages]}
@@ -265,6 +266,7 @@ class _Copy(BaseModel):
 class _Recording(BaseModel):
     title: str
     released: Annotated[str, AfterValidator(_date)] | None
+    date_disputed: bool
     seconds: FiniteFloat | None
     isrcs: list[str]
     link: str | None
@@ -348,7 +350,11 @@ def find_record(records: dict[Path, Known], artist: Artist) -> Path | None:
 
 def read(path: Path) -> Earlier:
     record = _read(_Record, path)
-    recordings = [Recording(r.title, r.released, r.seconds, r.isrcs, r.link, r.pages, copies=[_evidence(r.title, copy) for copy in r.copies]) for r in record.recordings]
+    recordings = [
+        # If its ISRCs are what disputes the date, they are here too
+        Recording(r.title, r.released, r.seconds, r.isrcs, r.link, r.pages, late=r.date_disputed, copies=[_evidence(r.title, copy) for copy in r.copies])
+        for r in record.recordings
+    ]
     return Earlier(record.artist, Answer(record.verdict, record.because), record.investigated, recordings)
 
 

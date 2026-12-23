@@ -91,7 +91,7 @@ def _catalogue(artist: Artist) -> str:
 
 def _line(r: Recording) -> str:
     length = f"{int(r.seconds // 60)}:{int(r.seconds % 60):02d}" if r.seconds else "?:??"
-    doubt = " (date disputed by its ISRC)" if r.date_disputed else ""
+    doubt = " (date disputed)" if r.date_disputed else ""
     absent = " (not in the lists now)" if r.absent else ""
     return f"{r.released or 'no date':10s}  {length:>5s}  {r.title}{doubt}{absent}"
 

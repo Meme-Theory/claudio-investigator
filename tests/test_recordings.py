@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+from itertools import permutations
+
 import pytest
 
 from investigator.pages import Page
@@ -87,6 +90,24 @@ def test_a_date_that_every_isrc_contradicts_does_not_count():
     assert rec("a", "2019-01-01", 180, "USS1Z2400001").date_disputed
     assert not rec("a", "2019-01-01", 180, "USS1Z2400001").older
     assert rec("a", "2019-01-01", 180, "USS1Z1900001", "USS1Z2400001").older
+
+
+def test_a_date_from_before_apple_had_the_artist_does_not_count():
+    """Unless an ISRC or another source confirms it."""
+    late = Recording("a", "2019-01-01", 180, late=True)
+    assert late.date_disputed and not late.older
+    assert not Recording("a", "2024-01-01", 180, late=True).date_disputed, "there is nothing to dispute"
+    assert Recording("a", "2019-01-01", 180, ["USS1Z1900001"], late=True).older
+    assert not Recording("a", "2019-01-01", 180, ["USS1Z2400001"]).older
+
+    def merged(*found: Recording) -> list[bool]:
+        """Whether they are older songs, in any order."""
+        return [x.older for order in permutations(found) for x in merge(replace(r) for r in order)]
+
+    assert merged(late, rec("a", "2024-05-17")) == [False] * 2
+    assert merged(late, rec("a", None), late) == [False] * 6
+    assert merged(late, rec("a", "2021-05-17"), rec("a", "2024-05-17")) == [True] * 6
+    assert merged(late, Recording("a", "2019-01-01", 180, ["USS1Z1900001"])) == [True] * 2
 
 
 # ---------- the same recording ----------

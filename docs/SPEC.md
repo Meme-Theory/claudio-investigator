@@ -7,9 +7,9 @@ ClAudio Investigator is a public index of music artists whose releases are AI-ge
 1. **The audio decides.** Whether a recording was generated is answered by the recording itself, or by the artist saying so. Recent release dates, missing database entries and low listener counts show that an act is new or little known. They can raise suspicion, never settle it. Measured: calling every act with a first release in 2024 or later AI catches 195 of 200 artists who disclosed using AI, and also 18 of the 30 new human acts on one festival bill.
 2. **"Nothing found" is not "human".** The audio check knows the generators it was trained on, and no others.
 3. **Unknown stays unknown.** Missing evidence is reported as missing. It counts for neither side. While a source cannot be read, the verdict is `unclear`.
-4. **A documented performer is never called AI.** Lists have real performers on them, and other people's uploads end up on real artists' pages. The verdict is then `unclear`, and the answers say what was found.
+4. **A documented performer is never called AI.** Lists have real performers on them, and other people's uploads end up on real artists' pages. The verdict is then `unclear`, and the answers say what was found. But it has to be the performer who releases the new songs. Some AI acts use the name of an artist who has stopped, and that artist's past does not count for them.
 5. **Every answer shows its evidence:** the recordings with their scores and dates, the quoted disclosure, the links.
-6. **An artist is an ID, not a name.** Names are shared.
+6. **An artist is an ID, not a name.** Names are shared, and used again after an artist has stopped.
 7. **Free and permitted sources only.** No paid APIs, and no automated collection where a service's terms forbid it.
 8. **The repository is the product.** Code, data, tests and the record of every decision live here. Nothing else has to be kept running.
 
@@ -68,7 +68,7 @@ The command takes links to artist pages on Spotify, Apple Music, YouTube, Deezer
 - The American Apple store is always read, whatever the link says. Of an artist with more than 200 songs, each store gives out different ones, so a submitter could otherwise choose the sample by choosing the store. If the link is to another store, that one is read as well, because it can have older songs that the American one lacks.
 - The same title with the same length, within three seconds, is one recording. The earliest date that any source gives is its date.
 - **Versions of a song count once.** "Radio Edit", "Slowed" and "Live" are the same song, "Part 2" is another one.
-- A date is disputed if it is from before 2023 but every ISRC of the recording was issued later. The year of issue is part of the code.
+- **Old dates.** Distributors let anyone enter one. A date from before 2023 is disputed if every ISRC of the recording was issued later: the year of issue is part of the code. Without an ISRC, it is disputed if Apple got the album and made the artist's page later. Apple numbers both in the order they come in. A late album on an older page shows nothing, because artists take their catalogue from one distributor to another. A song that has only disputed dates counts as a new one.
 - **The sample** is 12 songs without a version from before 2023, in an order that comes from a hash of the title. That is a random choice, and the same for everyone. Songs in the American store come first, and songs without any link last. Those under 15 seconds are left out, because the audio check does not take them.
 - A file is a copy of a recording if it has the same ISRC, or if its title or file name fits and its length is the same within three seconds. Of several copies, the one that shows most counts, and if they disagree, a person compares them with what is published. Other files are shown and not counted.
 - Without a page on Apple Music or in MusicBrainz there is no list of recordings. The files are still checked, but only the submitter says whose they are, so they give no verdict on the artist.
@@ -106,11 +106,30 @@ Suno signs with a root certificate of its own that is not in `signers/` yet, so 
 | Was the audio generated? | most releases, some releases, none found, unclear, not enough audio | labels and the audio check, with dates |
 | Is that disclosed? | yes, partly, none found | quoted text |
 | Is this page the artist's own? | own, shared, mixed releases, unknown | MusicBrainz, dates and the audio |
-| Is there a real performer? | documented, unknown | five songs from before 2023, or live shows or band memberships in MusicBrainz. `docs/ITTY_BITTY_LIVING_SPACE.md` lists what else a person can look for |
+| Is there a real performer? | documented, unknown | five songs from before 2023, or live shows or band memberships in MusicBrainz, unless they can be another artist's: see the next section. `docs/ITTY_BITTY_LIVING_SPACE.md` lists what else a person can look for |
+
+### Names that somebody else uses now
+
+Some AI acts use the name of an artist who has stopped. Platforms that go by the name put both on one page, and people add the new releases to the earlier artist's entry in MusicBrainz. Old songs, shows and members then say nothing about who makes the new songs.
+
+The sign of this is **a silence: five years or more, around the start of 2023, in which nothing is known of the artist.** It lasts from the last sign before 2023 to the first release after that.
+
+- A sign is a release (unless its date is disputed), a live show, or the start or end of a band membership.
+- Where a date is only a year or a month, the silence is taken to be as short as it can have been.
+- A live show or a membership with a date from 2023 or later rules it out: there is a performer now. Concerts in the artist's honour and the like do not count as shows.
+
+After a silence, shows and memberships document nobody, whether they have a date or not. What the old songs are worth depends on how many there are:
+
+| Songs from before 2023 | What the verdict is about |
+|---|---|
+| five or more, and at least half of all | The whole page, which still is mostly the earlier artist's. It is never `ai` or `likely_ai`. |
+| fewer | Only the songs since the silence, and it says so. Shares of marked songs are counted among those. |
+
+Someone then has to find out whether it is still the same artist: by the members, the label and the style, and by whether the artist's own website or accounts announce the new songs. An artist who comes back after a long break looks the same here.
 
 ### Rule for "was the audio generated?"
 
-All numbers are songs. A song is marked if a copy of one of its versions carries a generator's own label or a known fingerprint. A song with a version from before 2023 counts as one from before 2023.
+All numbers are songs. A song is marked if a copy of one of its versions carries a generator's own label or a known fingerprint. A song with a version from before 2023 counts as one from before 2023. If the verdict is only about the songs since a silence, all of this is about those alone.
 
 **The sample is read from its start**, because whoever sends the files can check them first and may know why one is missing. Enough of it was checked if a run of songs from the start was, at least three or all there are, with fewer than one in ten skipped. That is the first three, or ten of the first eleven. And where marks are weighed, a skipped song counts as a clean one.
 
@@ -129,44 +148,55 @@ All numbers are songs. A song is marked if a copy of one of its versions carries
 | Artist | Finding | Verdict |
 |---|---|---|
 | any | a source could not be read | `unclear`, and nothing is saved |
-| five songs or more from before 2023 | a mark or a disclosure | `unclear`. One value cannot say that some of the new releases are generated. The four answers do |
+| five songs or more from before 2023, and after a silence at least half of all | a mark or a disclosure | `unclear`. One value cannot say that some of the new releases are generated. The four answers do |
+| | not enough audio, and a silence or an entry on a list | `unclear` |
 | | nothing found, documented in MusicBrainz, on no list | `human` |
 | | anything else | `likely_human` |
 | fewer, documented in MusicBrainz | anything that makes others `ai` or `likely_ai` | `unclear` |
 | | nothing found and no disclosure | `likely_human` |
 | | anything else | `unclear` |
-| fewer, not documented | most releases | `ai` |
+| fewer, not documented | everything from before 2023, no disclosure, on no list | `likely_human` |
+| | only songs from before 2023 known, but disclosed or on a list | `unclear`. That is about other songs, and those can be somebody else's |
+| | most releases | `ai` |
 | | disclosed, and the audio does not contradict it | `ai` |
 | | some releases | `likely_ai` |
 | | disclosed, though the audio contradicts it | `likely_ai` |
 | | partly disclosed, and the audio does not contradict it | `likely_ai` |
 | | on a list, unless the audio speaks against it | `likely_ai` |
-| | everything from before 2023, no disclosure, on no list | `likely_human` |
 | | anything else | `unclear` |
 
-The audio contradicts a disclosure if enough of the sample was checked and nothing found. It speaks against a list earlier, as soon as marked and skipped songs together are fewer than one in ten of a run from the start of the sample. So one clean song is enough if it is the first, because the check finds 96% of generated recordings. If everything is from before 2023, that counts like clean audio in both cases.
+The audio contradicts a disclosure if enough of the sample was checked and nothing found. It speaks against a list earlier, as soon as marked and skipped songs together are fewer than one in ten of a run from the start of the sample. So one clean song is enough if it is the first, because the check finds 96% of generated recordings.
 
-No evidence counts the wrong way round. A mark or a listing never moves the verdict towards `human`, and a clean song or a live show never moves it towards `ai`. Leaving out a song never helps an artist more than a clean one would. `tests/test_rule.py` checks this over every combination of up to five songs.
+No evidence counts the wrong way round. A mark or a listing never moves the verdict towards `human`, and a clean song never moves it towards `ai`. A live show does so only if it is the last sign before a silence. Leaving out a song never helps an artist more than a clean one would. `tests/test_rule.py` checks this over every combination of up to five songs.
 
 ### Where the numbers come from
 
-Computed with this code from Apple's song lists of 150 artists and the MusicBrainz entries of 202, in December 2026.
+Computed with this code from Apple's song lists and, in the last row, MusicBrainz, in December 2026. "Listed as AI" is every act on Soul Over AI that has songs there. "Anyone" is artists with a random word in their name, so AI acts can be among them.
 
-| Measure | Human, established | Human, new (the festival bill) | Listed as AI |
-|---|---|---|---|
-| five songs or more from before 2023 | 45 of 45 | 3 of 30 | 0 of 75. The highest has 3 |
-| everything from before 2023 | 8 of 45 | 0 of 30 | 0 of 75 |
-| 20 songs within a year, none from before 2023 | 0 of 45 | 0 of 30. The highest has 12 | 54 of 75 |
-| live shows or band memberships, of those MusicBrainz knows | 31 of 36 | 7 of 17 | 6 of 149. All six have releases from before 2023 |
+| Measure | Human, established | Human, new (the festival bill) | Anyone | Listed as AI |
+|---|---|---|---|---|
+| artists | 45 | 30 | 1,370 | 1,202 |
+| five songs or more from before 2023 | 44 | 3 | 807 | 25 |
+| everything from before 2023 | 8 | 0 | 516 | 1 |
+| 20 songs within a year, none from before 2023 | 0 | 0. The highest has 12 | 70 | 908 |
+| five songs or more from before 2023, and newer ones | 36 | 3 | 440 | 24 |
+| of these, with a silence of five years | 2 | 0 | 47 | 7 |
+| of these, with fewer old songs than new ones | 0 | 0 | 12 | 6 |
+| live shows or band memberships, of those MusicBrainz knows | 31 of 36 | 7 of 17 | | 6 of 149. Five of the six entries are about an earlier artist |
 
+- **Five years:** people pause, so the limit is a compromise. Of those with five old songs and newer ones, three years of silence precede the new songs for 27% of anyone and 46% of the listed, four years for 17% and 46%, five years for 11% and 29%, and ten years for 3% and 25%. None of the 245 lists that Apple cuts off at 200 songs shows a silence.
+- **Half of all songs:** this protects people who add a few songs to a long career.
+- **Apple's numbers:** 1.665 billion is about where they were in January 2023. The median album from December 2022 has 1.660 billion, the one from January 2023 1.666 billion. Of 1,140 listed acts without older songs, 964 released their first one within a month of what the number of their page says. Ten of the 35 listed acts with five songs or more dated before 2023 fall below five by this test, nine of the 816 among anyone, and one of the 45 established artists. That one has a second page and a MusicBrainz entry that confirm the dates.
 - **Two marks:** the check wrongly reports 18 of 3,219 human recordings, about one in 180, and none of the 62 human artists in its test half had more than one. The limits for marks outside the sample follow from that rate.
-- **Three recordings in common:** none of the 11,175 pairs among the 150 artists share that many by title and length. The Apple page and the MusicBrainz entry of the same artist do in 55 of 56 cases. The last one has a single recording in MusicBrainz.
+- **Three recordings in common:** none of the 11,175 pairs among 150 of these artists share that many by title and length. The Apple page and the MusicBrainz entry of the same artist do in 55 of 56 cases. The last one has a single recording in MusicBrainz.
 - **Title and length:** under a file name such as "02 - Artist - Title", 11,053 of 11,057 recordings go to the right song. If that song is not in the list, 17 are taken for another one.
 - **One store for everyone:** of nine artists with at least 185 recordings in the American store, five have over 50 songs there that the British one does not give out.
 
 ### What it cannot rule out
 
-- **Backdated releases** show only where MusicBrainz has their ISRCs. Apple's answers have none, and a distributor lets anyone enter an old date.
+- **Backdated releases** show only where MusicBrainz has their ISRCs or Apple's page is new. On a page from before 2023, new songs with old dates pass for old ones.
+- **A name taken over within five years** of the last release looks like the same artist, and so does one whose old songs somebody released again in the meantime. If the earlier artist is documented, the verdict is `unclear` at worst.
+- **A return after five years or more** looks like somebody else using the name. An artist whose new songs outnumber the old ones is judged like a new act until MusicBrainz has a live show or a membership with a date since then.
 - **Titles** decide the order of the sample, so an artist can choose titles that fill it with songs of their choice. And anyone can edit MusicBrainz.
 - **Whoever sends the files** can check them first and stop after the third song of the sample. For an artist with songs of both kinds, that can make `ai` out of `likely_ai` if the first ones are generated, and hide the others if they are not. It cannot put a mark on a clean song. The answers say how many songs were checked.
 - **New songs** change the sample. After many of them, `ai` can become `likely_ai` until the new ones are checked. The result then shows the earlier verdict and which songs to check.
@@ -175,6 +205,8 @@ Computed with this code from Apple's song lists of 150 artists and the MusicBrai
 ### Record
 
 `--record FOLDER` keeps one JSON file per artist, named after a platform ID. It holds the artist's pages with what ties them, the four answers and the verdict with their reasons, the listings, and every recording with its date, length, ISRCs, pages and place in the sample. For each copy that was checked it has the score, label, tag, SHA-256 and measurement. The measurement is about 1 kB, and with it the copy is scored again by the current model, so a retrained model can be applied without the audio.
+
+If the verdict is only about the songs since a silence, `since` has the day. The record then says nothing about the earlier songs or whoever made them, even if a page in it is theirs. `ids` are the artist's IDs for others to use. In this case they are only the pages that list the new songs, and those that something other than the MusicBrainz entry ties to them. The others can be the earlier artist's.
 
 A later run on the same artist builds on the record:
 
@@ -223,6 +255,6 @@ Settings are chosen by cross-validation on the training half, never on the test 
 
 ## Contract with meme-engine-web
 
-`meme-engine-web` dispatches `manual-investigate.yml` and finds its run by the title `Investigate: <artist>`. It reads the artifact `verdict-{run_id}` and one of five verdicts: `ai`, `likely_ai`, `unclear`, `likely_human`, `human`. Keep all of these. After the switch, the verdict comes from the table above.
+`meme-engine-web` dispatches `manual-investigate.yml` and finds its run by the title `Investigate: <artist>`. It reads the artifact `verdict-{run_id}` and one of five verdicts: `ai`, `likely_ai`, `unclear`, `likely_human`, `human`. Keep all of these. After the switch, the verdict comes from the table above, and the artifact also has `since`. Whoever shows a verdict that has a date there must show the date too, because the rest of the page can be an earlier artist's.
 
 The output of the artist investigation contains titles and names that strangers wrote, and GitHub Actions obeys commands in a program's output. None of that text starts a line, but `##[` works anywhere in one. So the workflow prints the output between `::stop-commands::TOKEN` and `::TOKEN::`, with a random token.

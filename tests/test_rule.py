@@ -18,9 +18,9 @@ ALLEGED = Listing("loved.music", "https://loved.music", "2026-10-01", recordings
 SCALE = ["human", "likely_human", "unclear", "likely_ai", "ai"]
 
 
-def an_artist(older: int = 0, newer: int = 12, shows: int = 0, **more) -> Artist:
-    """`newer` songs came out two months apart, so nobody here is prolific."""
-    recordings = [Recording(f"Old {i}", f"{2010 + i % 12}-01-01", 180) for i in range(older)]
+def an_artist(older: int = 0, newer: int = 12, shows: int = 0, until: int = 2022, **more) -> Artist:
+    """`newer` songs came out two months apart, so nobody here is prolific. The older ones came out in the years until then."""
+    recordings = [Recording(f"Old {i}", f"{until - i % 12}-01-01", 180) for i in range(older)]
     recordings += [Recording(f"New {i}", f"{2023 + i // 6 % 4}-{1 + 2 * (i % 6):02d}-01", 180) for i in range(newer)]
     entry = {"id": "x", "relations": [{"target-type": "event", "type": "main performer", "event": {"id": i}} for i in range(shows)]} if shows else None
     return Artist(recordings=recordings, entry=entry, **more)
@@ -152,25 +152,27 @@ def test_most_is_measured_against_everything_released():
 
 
 def test_no_evidence_counts_the_wrong_way_round():
-    """In every combination: a mark or a listing never helps the artist, and neither does skipping a song. Live shows never hurt."""
-    for older, newer, shows in product((0, 2, 5), range(6), (0, 3)):
-        artist, unknown = an_artist(older, newer, shows), an_artist(older, newer)
+    """In every combination: a mark or a listing never helps the artist, and neither does skipping a song. Live shows and older songs never hurt."""
+    for older, newer, shows, until in product((0, 2, 5), range(6), (0, 3), (2022, 2004)):
+        artist, unknown, new = an_artist(older, newer, shows, until), an_artist(older, newer, 0, until), an_artist(0, newer)
         size = len(artist.sample())
         level: dict[tuple[str, int], int] = {}
         for marks in map("".join, product("o.x", repeat=size)):
             for listed, listings in enumerate(((), (ALLEGED,), (PART,), (QUOTE,))):
                 now = level[marks, listed] = SCALE.index(answers(artist, heard(artist, marks), *listings)[1])
-                state = older, shows, marks, listed
+                state = older, shows, until, marks, listed
                 if listed:
                     assert now >= level[marks, listed - 1], f"a listing helps: {state}"
                 if shows:
                     assert now <= SCALE.index(answers(unknown, heard(unknown, marks), *listings)[1]), f"live shows hurt: {state}"
+                elif older:
+                    assert now <= SCALE.index(answers(new, heard(new, marks), *listings)[1]), f"older songs hurt: {state}"
         for (marks, listed), now in level.items():
             for i, mark in enumerate(marks):
                 if mark == "x":
-                    assert all(now >= level[marks[:i] + other + marks[i + 1 :], listed] for other in "o."), f"a mark helps: {older, shows, marks, listed, i}"
+                    assert all(now >= level[marks[:i] + other + marks[i + 1 :], listed] for other in "o."), f"a mark helps: {older, shows, until, marks, listed, i}"
                 if mark == ".":
-                    assert now >= level[marks[:i] + "o" + marks[i + 1 :], listed], f"skipping a song helps: {older, shows, marks, listed, i}"
+                    assert now >= level[marks[:i] + "o" + marks[i + 1 :], listed], f"skipping a song helps: {older, shows, until, marks, listed, i}"
 
 
 # ---------- lists and disclosures ----------
@@ -215,7 +217,7 @@ def test_prolific_new_acts_without_marks_go_to_a_listener():
     prolific = Artist(recordings=[Recording(f"New {i}", f"2025-{1 + i % 12:02d}-{1 + i % 28:02d}", 180) for i in range(20)])
     assert judge(prolific, heard(prolific, "ooo")).generated == ("unclear", "no known fingerprint in 3 songs, but 20 songs came out within a year")
     assert answers(Artist(recordings=prolific.recordings[1:]), heard(prolific, "ooo")) == ("none found", "unclear"), "nineteen are not that many"
-    prolific.recordings.append(Recording("Old", "2019-01-01", 180))
+    prolific.recordings.append(Recording("Old", "2021-01-01", 180))
     assert answers(prolific, heard(prolific, "ooo")) == ("none found", "unclear")
     five = Artist(recordings=[Recording(f"New {i}{version}", f"2025-0{1 + i}-01", 180) for i in range(5) for version in ("", " (Slowed)", " (Sped Up)", " - Live")])
     assert answers(five, heard(five, "ooo")) == ("none found", "unclear"), "in twenty versions"
@@ -240,6 +242,10 @@ def test_a_body_of_work_from_before_the_generators():
     assert answers(an_artist(older=30, newer=0, shows=5)) == ("none found", "human")
     assert answers(an_artist(older=30, newer=0)) == ("none found", "likely_human"), "no source documents a performer"
     assert answers(old_hand, heard(old_hand, "ooo"), ALLEGED)[1] == "likely_human", "a listing alone changes little"
+    unknown = an_artist(older=30, newer=12)
+    assert answers(unknown, heard(unknown, "ooo"), ALLEGED) == ("none found", "likely_human"), "whoever they are"
+    assert judge(old_hand, heard(old_hand, "ooo"), QUOTE).verdict == ("unclear", "a body of work from before 2023, and signs of generated releases")
+    assert judge(old_hand, (), ALLEGED).verdict == ("unclear", "a body of work from before 2023, but the artist is on loved.music, and there is not enough audio of newer songs")
 
 
 def test_whoever_vouches_for_a_performer_cannot_leave_songs_out():
@@ -248,7 +254,7 @@ def test_whoever_vouches_for_a_performer_cannot_leave_songs_out():
 
 
 def test_generated_uploads_on_the_page_of_a_real_artist():
-    """It happens: six of 149 listed artists found in MusicBrainz are bands or performers from before the generators."""
+    """Platforms sort releases by name, so anyone's can end up there."""
     old_hand = an_artist(older=10, newer=12, shows=5)
     decision = judge(old_hand, heard(old_hand, "xxxxxxxxxxxx"))
     assert (decision.generated.value, decision.page.value, decision.verdict.value) == ("most releases", "mixed releases", "unclear")
@@ -272,11 +278,14 @@ def test_a_documented_new_performer():
 def test_what_documents_a_performer():
     artist = an_artist()
     members = [{"target-type": "artist", "type": "member of band", "artist": {"id": who}} for who in ("singer", "singer", "drummer")]
-    shows = [{"target-type": "event", "type": role, "event": {"id": "festival"}} for role in ("main performer", "host")]
+    roles = ("main performer", "support act", "guest performer", "supporting DJ", "orchestra", "conductor")
+    shows = [{"target-type": "event", "type": role, "event": {"id": "festival"}} for role in roles]
     others = [{"target-type": "artist", "type": "collaboration", "artist": {"id": "somebody"}}, {"target-type": "url", "type": "streaming"}]
+    others += [{"target-type": "event", "type": role, "event": {"id": "evening"}} for role in ("tribute to", "artwork", "host")]
     for relations, performer in (
         ([*members, *others], ("documented", "band memberships in MusicBrainz (2)")),
         ([*shows, *others], ("documented", "live shows in MusicBrainz (1)")),
+        *(([show], ("documented", "live shows in MusicBrainz (1)")) for show in shows),
         (others, ("unknown", "no live shows, band memberships or body of older work found")),
     ):
         artist.entry = {"id": "x", "relations": relations}
@@ -305,8 +314,8 @@ def test_nothing_newer_than_the_generators():
     artist = an_artist(older=3, newer=0)
     assert judge(artist).verdict == ("likely_human", "everything was released before 2023")
     assert answers(artist, (), ALLEGED) == ("none found", "unclear")
-    assert judge(artist, (), QUOTE).verdict == ("likely_ai", "the artist says so, though everything was released before 2023")
-    assert judge(artist, (), PART).verdict == ("unclear", "everything was released before 2023, but the artist is on Soul Over AI")
+    for listing in (QUOTE, PART):
+        assert judge(artist, (), listing).verdict == ("unclear", "everything was released before 2023, but the artist is on Soul Over AI")
     assert not any("does not know" in x for x in judge(artist, (), ALLEGED).for_a_person), "there is nothing to listen for"
     assert answers(an_artist(older=3, newer=1))[1] == "unclear", "the new one has not been checked"
 
@@ -314,7 +323,126 @@ def test_nothing_newer_than_the_generators():
 def test_a_list_that_can_be_incomplete_does_not_show_that_everything_is_old():
     artist = an_artist(older=3, newer=0, missing=["no page on Apple Music is known to be this artist's"])
     assert judge(artist).generated == ("not enough audio", "no song from 2023 or later to check")
-    assert answers(artist)[1] == "unclear" and answers(artist, (), ALLEGED)[1] == "likely_ai"
+    assert judge(artist).verdict == ("unclear", "nothing settles it")
+
+
+# ---------- names that somebody else uses now ----------
+
+
+def test_the_name_of_an_artist_who_stopped():
+    """A band had twelve songs until 2004, and played live. In 2023 generated songs start to come out on the same page."""
+    artist = an_artist(older=12, newer=13, shows=3, until=2004)
+    about = ". This is about the songs since 2023-01-01. The rest can be another artist's: 12 songs from before 2023 and live shows in MusicBrainz (3)"
+    decision = judge(artist, heard(artist, "xxx"))
+    assert decision.verdict == ("ai", f"most releases are generated{about}")
+    assert decision.since == "2023-01-01"
+    assert decision.page == ("unknown", "nothing is known of this artist between 2004-01-01 and 2023-01-01, so somebody else may be using the name")
+    assert decision.performer == ("unknown", "12 songs from before 2023 and live shows in MusicBrainz (3), but nothing except releases since 2023-01-01")
+    assert decision.for_a_person[0] == "Nothing is known of this artist between 2004-01-01 and 2023-01-01. Find out whether somebody else is using the name now"
+    assert judge(artist, (), ALLEGED).verdict == ("likely_ai", f"on the word of loved.music alone{about}")
+    assert judge(artist, heard(artist, "ooo")).verdict == ("unclear", f"no known fingerprint, which does not prove that a person made the recordings{about}")
+
+    artist = an_artist(older=12, newer=13, shows=3)
+    decision = judge(artist, heard(artist, "xxx"))
+    assert (decision.verdict.value, decision.since, decision.performer.value) == ("unclear", None, "documented"), "here the band never stopped"
+
+
+def test_a_page_that_still_is_mostly_the_earlier_artists():
+    """Strangers put a few generated songs on the page of a singer who died. That makes nobody a generated act."""
+    artist = an_artist(older=12, newer=12, shows=3, until=2004)
+    decision = judge(artist, heard(artist, "xxx"))
+    assert (decision.verdict, decision.since) == (("unclear", "a body of work from before 2023, and signs of generated releases"), None)
+    assert (decision.page.value, decision.performer) == ("mixed releases", ("documented", "12 songs from before 2023, live shows in MusicBrainz (3)"))
+    assert answers(artist, (), QUOTE)[1] == answers(artist, (), ALLEGED)[1] == "unclear"
+    decision = judge(artist)
+    assert decision.verdict == ("unclear", "a body of work from before 2023, but nothing is known of this artist between 2004-01-01 and 2023-01-01, and there is not enough audio of newer songs")
+    assert decision.page.value == "unknown" and "Find out whether somebody else" in decision.for_a_person[0]
+    assert answers(artist, heard(artist, "ooo"))[1] == "likely_human", "the shows are too long ago for more"
+
+
+def test_a_few_songs_by_somebody_else_do_not_count():
+    """Not even if there are as many of them as of the new ones."""
+    for older in (4, 3, 1):
+        artist = an_artist(older=older, newer=3, until=2004)
+        assert answers(artist, heard(artist, "xxx")) == ("most releases", "ai")
+        assert judge(artist, heard(artist, "xxx")).since == "2023-01-01"
+    artist = an_artist(older=4, until=2004)
+    decision = judge(artist, heard_old(artist, "xxxx"))
+    assert decision.generated == ("not enough audio", "0 of the first 3 songs of the sample checked"), "nor do marks in them"
+    assert any("Old 0, Old 1, Old 2, Old 3" in x for x in decision.for_a_person)
+    prolific = Artist(recordings=[Recording("Old", "2004", 180), *(Recording(f"New {i}", f"2025-{1 + i % 12:02d}-01", 180) for i in range(20))])
+    assert "20 songs came out within a year" in judge(prolific, heard(prolific, "ooo")).generated.because
+
+
+@pytest.mark.parametrize(
+    ("dates", "silence"),
+    [
+        (("2018-05-17", "2023-05-17"), ("2018-05-17", "2023-05-17")),
+        (("2018-05-17", "2023-05-16"), None),  # not quite five years
+        (("2004", "2018-05-17", "2025-01-01", "2026-01-01"), ("2018-05-17", "2025-01-01")),
+        (("2018-05-17", "2024", "2023-05-17"), ("2018-05-17", "2023-05-17")),
+        (("2018-05-17", "2023", "2025-01-01"), None),  # it can have been in January
+        (("2018", "2023-12-01"), None),  # and this one in December
+        (("2018", "2018-05-17", "2024-01-01"), ("2018", "2024-01-01")),
+        (("2018-05", "2023-05-20"), None),
+        (("2018-04", "2023-05-20"), ("2018-04", "2023-05-20")),
+        (("2004", "2022-12-31", "2023-05-17"), None),  # it was over before the generators came
+        (("2022-12-31", "2023-05-17", "2029-05-17"), None),  # and this one began later
+        ((None, "2024-05-17"), None),
+        (("2004", None), None),
+    ],
+)
+def test_how_long_nothing_was_heard_of_an_artist(dates, silence):
+    artist = Artist(recordings=[Recording(f"Song {i}", released, 180) for i, released in enumerate(dates)])
+    decision = judge(artist)
+    assert decision.since == (silence and silence[1])
+    assert ("between {} and {},".format(*silence) in decision.page.because) if silence else decision.page.because == "no source says whose page this is"
+
+
+def test_what_ends_a_silence():
+    def since(*relations: dict, more: Recording | None = None) -> str | None:
+        artist = an_artist(older=3, until=2004)
+        artist.recordings += [more] if more else []
+        artist.entry = {"id": "x", "relations": list(relations)}
+        return judge(artist).since
+
+    def show(day: str | None, role: str = "main performer") -> dict:
+        return {"target-type": "event", "type": role, "event": {"id": day, "life-span": {"begin": day, "end": day}}}
+
+    def member(begin: str | None, end: str | None) -> dict:
+        return {"target-type": "artist", "type": "member of band", "artist": {"id": "singer"}, "begin": begin, "end": end}
+
+    never = {"target-type": "event", "type": "main performer", "event": {"id": "x"}}
+    for relations in ((), (never,), (show(None), show("2012-05-17")), (member(None, None),), (member("2004", "2017-05"),), (show("2024-05-17", "tribute to"),)):
+        assert since(*relations) == "2023-01-01"
+    for relations in ((show("2018-05-17"),), (show("2024-05-17"),), (never, member("2004", "2019")), (member("2024", None), show("2012"))):
+        assert since(*relations) is None
+    assert since(more=Recording("Old 0 (Remastered)", "2019-05-17", 200)) is None, "whoever has the rights is still there"
+    assert since(more=Recording("Another", "2019-05-17", 200)) is None
+    assert since(more=Recording("Another", "2019-05-17", 200, ["USS1Z2400001"])) == "2023-01-01", "that date is false"
+
+
+@pytest.mark.parametrize("missing", [[], ["no page on Apple Music is known to be this artist's"]])
+def test_the_songs_that_a_list_is_about_are_not_there(missing):
+    """They were taken down, or no source has them. What is left can be an earlier artist's, so nobody is accused."""
+    artist = an_artist(older=3, newer=0, until=2004, missing=missing)
+    for listing in (ALLEGED, PART, QUOTE):
+        decision = judge(artist, (), listing)
+        assert decision.verdict == ("unclear", f"{decision.generated.because}, but the artist is on {listing.source}")
+    assert answers(Artist(missing=missing), (), ALLEGED)[1] == "likely_ai", "here nothing points to anybody else"
+
+
+def test_only_new_versions_of_old_songs():
+    """The label of a band that stopped releases its songs again. Nobody else is using the name."""
+    artist = an_artist(older=6, newer=0, shows=3, until=2004)
+    artist.recordings += [Recording(f"Old {i} (Remastered)", "2024-05-17", 200) for i in range(6)]
+    decision = judge(artist)
+    assert (decision.verdict.value, decision.since, decision.page.value) == ("human", None, "own")
+
+
+def test_no_silence_is_reported_while_a_source_is_missing():
+    decision = judge(an_artist(older=3, until=2004, unavailable={"MusicBrainz": "timed out"}))
+    assert (decision.verdict, decision.since) == (("unclear", "MusicBrainz could not be read, so a verdict could be wrong"), None)
 
 
 # ---------- what goes to a person ----------
@@ -340,5 +468,9 @@ def test_what_a_file_or_a_source_flags_reaches_a_person():
     assert judge(artist, findings).for_a_person == [
         "Compare the pages",
         f"{findings[0].recording.title}: carries a tag",
-        "Dated before 2023, but with ISRCs from later, so they count as new: Backdated",
+        "Dated before 2023, but with ISRCs from later or not on Apple Music until then, so they count as new: Backdated",
     ]
+    artist.recordings += [Recording(f"Backdated {i}", "2015-01-01", 180, late=True) for i in range(9)]
+    assert judge(artist, findings).for_a_person[-1].endswith("so they count as new: 10, such as Backdated, Backdated 0, Backdated 1")
+    artist.recordings.append(Recording("Backdated (Live)", "2016-01-01", 240))
+    assert judge(artist, findings).for_a_person[-1].endswith("so they count as new: 9, such as Backdated 0, Backdated 1, Backdated 2")

@@ -113,6 +113,33 @@ def test_songs_that_are_not_out_yet_are_left_out(internet):
     assert titles(r.resolve([APPLE])) == ["Out Today"]
 
 
+@pytest.mark.parametrize(
+    ("page", "album", "counts"),
+    [
+        ("1900000000", 1_900_000_001, False),  # the page and the album are from 2026
+        ("1900000000", 1_500_000_000, True),  # the album was there before, on another page
+        ("1671000000", 1_671_000_000, False),  # both are from February 2023
+        ("1660000000", 1_660_000_000, True),  # and these from December 2022
+        ("111", 1_900_000_001, True),  # human artists move old albums to another distributor
+        ("1900000000", None, True),
+    ],
+)
+def test_an_old_date_for_what_apple_got_only_now(internet, page, album, counts):
+    """Whoever delivers a song can give it any date. Apple's numbers tell when it was delivered."""
+    internet.album(page, "Some Name", ["Old"], released="2015-05-17", number=album)
+    internet.album(page, "Some Name", ["New"], number=1_900_000_002)
+    artist = r.resolve([f"https://music.apple.com/us/artist/{page}"])
+    assert [(x.title, x.released, x.older, x.date_disputed) for x in artist.recordings] == [("Old", "2015-05-17", counts, not counts), ("New", "2024-05-17", False, False)]
+
+
+def test_musicbrainz_can_confirm_an_old_date(internet):
+    page = "https://music.apple.com/us/artist/1900000000"
+    internet.artist(MB, "Some Name", (page,))
+    internet.album("1900000000", "Some Name", ["On CD", "Never Seen Before"], released="1995-05-17", number=1_900_000_001)
+    internet.recordings[MB] = [{"title": "On CD", "first-release-date": "1995", "length": 180_000}]
+    assert [(x.title, x.older) for x in r.resolve([page]).recordings] == [("Never Seen Before", False), ("On CD", True)]
+
+
 def test_lists_that_can_be_incomplete_say_so(internet):
     internet.artist(MB, "Some Name", (SPOTIFY, APPLE))
     internet.album("111", "Some Name", [f"New {i}" for i in range(260)])
@@ -317,6 +344,27 @@ def test_loved_music_can_tie_a_spotify_page_to_the_artist(internet, track, name,
     else:
         with pytest.raises(LinkError, match="nothing shows"):
             r.resolve([SPOTIFY, APPLE])
+
+
+@pytest.mark.parametrize("old, new", [("111", "222"), ("222", "111")])
+def test_the_ids_of_whoever_uses_the_name_of_an_earlier_artist(internet, old, new):
+    """Not the earlier artist's entry in MusicBrainz, even if it has the new songs, nor what only this entry ties to them."""
+    internet.artist(MB, "Some Name", (SPOTIFY, APPLE, OTHER_APPLE, DEEZER))
+    internet.album(old, "Some Name", ["Old", "Older"], released="2004-05-17")
+    internet.album(new, "Some Name", ["New"])
+    internet.recordings[MB] = [{"title": "New", "first-release-date": "2024-05-17", "length": 180_000}]
+    before, now = (f"https://music.apple.com/us/artist/{page}" for page in (old, new))
+    for link in (SPOTIFY, ENTRY, before):
+        assert r.resolve([link]).ids_since_the_silence == {"apple": new}, "whichever link was given"
+    assert r.resolve([SPOTIFY]).ids == {"spotify": "0TestArtist00000000001", "apple": "111", "deezer": "5", "musicbrainz": MB}
+
+    def compared(*pairs: tuple[str, str]) -> dict[str, str]:
+        ties = [r.Tie(r.PERSON, [parse(link) for link in pair]) for pair in pairs]
+        return r.resolve([SPOTIFY], known=ties).ids_since_the_silence
+
+    assert compared((now, DEEZER)) == {"apple": new, "deezer": "5"}
+    assert compared((now, ENTRY), (ENTRY, DEEZER)) == {"apple": new}
+    assert compared((now, before)) == {"apple": new}, "the page with the new songs comes first"
 
 
 def test_an_entry_that_mentions_ai_gets_a_note(internet):

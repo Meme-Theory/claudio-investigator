@@ -94,18 +94,24 @@ class Recording:
     link: str | None = None  # where to hear it
     pages: list[Page] = field(default_factory=list)  # the artist's pages that list it
     absent: bool = False  # from a record, and in none of the lists that were read now
+    late: bool = False  # Apple got the album and made the artist's page after the generators came, whatever the date says
     copies: list[Evidence] = field(default_factory=list)  # what the files of it showed
 
     @property
+    def dated_before(self) -> bool:
+        """It has a date from before the generators. Distributors let anyone enter one."""
+        return bool(self.released and int(self.released[:4]) < GENERATORS_SINCE)
+
+    @property
     def date_disputed(self) -> bool:
-        """The date is from before the generators, but every ISRC was issued later."""
+        """Such a date, though every ISRC was issued later. Without an ISRC: though Apple got it later."""
         issued = [year for code in self.isrcs if (year := isrc_year(code))]
-        return bool(self.released and int(self.released[:4]) < GENERATORS_SINCE and issued and min(issued) >= GENERATORS_SINCE)
+        return self.dated_before and (min(issued) >= GENERATORS_SINCE if issued else self.late)
 
     @property
     def older(self) -> bool:
         """Released before any generator the audio check knows."""
-        return bool(self.released and int(self.released[:4]) < GENERATORS_SINCE and not self.date_disputed)
+        return self.dated_before and not self.date_disputed
 
     def as_long_as(self, seconds: float | None) -> bool:
         """The same length, as far as both are known."""
@@ -121,6 +127,7 @@ def merge(found: Iterable[Recording]) -> list[Recording]:
         if known is None:
             alike.append(new)
             continue
+        known.late = all(r.late for r in (known, new) if r.dated_before)  # one source that can be believed is enough
         # Of 2025 and 2025-03-01, the one that says more
         known.released = min(filter(None, (known.released, new.released)), key=lambda d: d.ljust(10, "9"), default=None)
         known.seconds = known.seconds or new.seconds

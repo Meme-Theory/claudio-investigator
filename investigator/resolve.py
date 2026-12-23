@@ -25,6 +25,7 @@ APPLE = "https://itunes.apple.com"
 MUSICBRAINZ = "https://musicbrainz.org/ws/2"
 APPLE_LIMIT, MUSICBRAINZ_LIMIT = 200, 100  # what one call returns at most
 STORE = "us"  # Apple's store that is always asked, whatever the link says
+LATE = 1_665_000_000  # Apple numbers its pages and albums as they come in. This is about where it was in January 2023
 
 SAMPLE = 12  # songs
 SHORTEST = 15  # seconds. The audio check takes nothing shorter
@@ -76,10 +77,23 @@ class Artist:
     @property
     def ids(self) -> dict[str, str]:
         """The first page on each platform."""
-        ids: dict[str, str] = {}
-        for page in self.pages:
-            ids.setdefault(page.platform, page.id)
-        return ids | ({"musicbrainz": self.entry["id"]} if self.entry else {})  # not one that was merged into it
+        entry = {"musicbrainz": self.entry["id"]} if self.entry else {}  # not one that was merged into it
+        return _first(self.pages) | entry
+
+    @property
+    def ids_since_the_silence(self) -> dict[str, str]:
+        """The same, if somebody else may be using the name since then: see rule.py.
+
+        Only the pages with new songs, and what is tied to those. The MusicBrainz entry ties nothing here, because
+        it can be the earlier artist's.
+        """
+
+        def others(pages: Iterable[Page]) -> list[Page]:
+            return [page for page in pages if page.platform != "musicbrainz"]
+
+        new = others({page for r in self.recordings if not r.older for page in r.pages})
+        ties = [Tie(tie.because, others(tie.pages)) for tie in self.ties if tie.because != "MusicBrainz"]
+        return _first(sorted(self.reach(new, ties), key=lambda page: (page not in new, page)))
 
     @property
     def called(self) -> list[tuple[str, str]]:
@@ -91,10 +105,10 @@ class Artist:
     def name(self) -> str | None:
         return next((name for name, _ in self.called), None)
 
-    def reach(self, start: Iterable[Page], lasting: bool = False) -> dict[Page, str]:
-        """These pages and all that are tied to them, if need be only by ties that a record keeps."""
+    def reach(self, start: Iterable[Page], ties: Iterable[Tie] | None = None) -> dict[Page, str]:
+        """These pages and all that are tied to them, by any tie or only by these."""
         found = {page: "given" if page in self.given else "MusicBrainz" for page in start if page not in self.left_out}
-        ties = [Tie(tie.because, [page for page in tie.pages if page not in self.left_out]) for tie in self.ties if tie.lasting or not lasting]
+        ties = [Tie(tie.because, [page for page in tie.pages if page not in self.left_out]) for tie in (self.ties if ties is None else ties)]
         before = -1
         while len(found) > before:
             before = len(found)
@@ -166,6 +180,14 @@ class Artist:
             if there or any(copy.generated is not None for r in versions for copy in r.copies):
                 chosen.append((min(map(_hard_to_find, versions)), sha256(name.encode()).digest(), _best_first(there or versions)))
         return [versions for *_, versions in sorted(chosen, key=lambda song: song[:2])[:size]]
+
+
+def _first(pages: Iterable[Page]) -> dict[str, str]:
+    """The ID of the first page on each platform."""
+    ids: dict[str, str] = {}
+    for page in pages:
+        ids.setdefault(page.platform, page.id)
+    return ids
 
 
 def _hard_to_find(r: Recording) -> int:
@@ -345,6 +367,7 @@ def _apple(page: Page) -> tuple[str | None, _List]:
                 seconds=row["trackTimeMillis"] / 1000 if row.get("trackTimeMillis") else None,
                 link=(row.get("trackViewUrl") or "").removesuffix("&uo=4") or None,
                 pages=[page],
+                late=min(int(page.id), row.get("collectionId") or 0) >= LATE,
             )
             for row in tracks
             if row.get("artistId") == owner["artistId"]  # not songs that only feature the artist
@@ -445,7 +468,7 @@ def _find(artist: Artist, owners: _Owners, found: dict[Page, _List]) -> str | No
     if given and not _shared(owners, given):
         who = "; ".join(f"{page.link} to {' and '.join(owners[page].values())}" for page in given)
         raise LinkError(f"according to MusicBrainz, these links belong to different artists: {who}")
-    for pages in (given, artist.reach(artist.given, lasting=True)):
+    for pages in (given, artist.reach(artist.given, [tie for tie in artist.ties if tie.lasting])):
         if len(shared := _shared(owners, pages)) == 1:
             return shared.pop()
     if given and given == artist.given:

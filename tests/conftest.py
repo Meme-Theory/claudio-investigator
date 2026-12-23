@@ -54,19 +54,20 @@ class Internet:
     down: set[str] = field(default_factory=set)  # hosts that do not answer
     asked: list[str] = field(default_factory=list)  # every address that was called
 
-    def artist(self, mbid: str, name: str, links: tuple[str, ...] = (), about: str = "", shows: int = 0) -> None:
+    def artist(self, mbid: str, name: str, links: tuple[str, ...] = (), about: str = "", shows: int = 0, in_year: str | None = None) -> None:
         """An artist in MusicBrainz, and the pages it is linked to."""
+        when = {"begin": in_year, "end": in_year, "ended": True}
         relations = [{"target-type": "url", "type": "streaming", "ended": False, "url": {"resource": link}} for link in links]
-        relations += [{"target-type": "event", "type": "main performer", "ended": True, "event": {"id": i}} for i in range(shows)]
+        relations += [{"target-type": "event", "type": "main performer", "ended": True, "event": {"id": i, "life-span": when}} for i in range(shows)]
         self.entries[mbid] = {"id": mbid, "name": name, "disambiguation": about, "relations": relations}
         for link in links:
             self.pages.setdefault(link, []).append(mbid)
 
-    def album(self, apple: str, name: str, titles: list[str], released: str = "2024-05-17", seconds: float = 180, only_in: str = "") -> None:
-        """Songs on an Apple page, in every store or in one."""
+    def album(self, apple: str, name: str, titles: list[str], released: str = "2024-05-17", seconds: float = 180, only_in: str = "", number: int | None = 1_000_000_000) -> None:
+        """Songs on an Apple page, in every store or in one. The number of an album tells when Apple got it, this one in 2015."""
         known = self.songs.setdefault(apple, (name, []))[1]
         for title in titles:
-            song = {"wrapperType": "track", "artistId": int(apple), "trackName": title, "releaseDate": f"{released}T12:00:00Z"}
+            song = {"wrapperType": "track", "artistId": int(apple), "trackName": title, "releaseDate": f"{released}T12:00:00Z", "collectionId": number}
             link = f"https://music.apple.com/{only_in or 'us'}/song/{len(known) + 1}"
             known.append({**song, "trackTimeMillis": int(seconds * 1000), "trackViewUrl": link, "only in": only_in})
 

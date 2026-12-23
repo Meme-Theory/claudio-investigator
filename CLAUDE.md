@@ -56,6 +56,8 @@ docs/                 # SPEC.md, METHODOLOGY.md (public), SIGNALS.md (markers), 
 - **Look artists up by ID, never by name.** Where a source cannot tell which artist a page belongs to, ask for a better link. `Artist.is_meant` is the one test of whether an entry somewhere is this artist.
 - **Use a page only if something ties it to the artist:** a source, songs in common, or a person who has compared the pages (`--same-artist`, or `ties` in the record). Never pass `--same-artist` on from a submission.
 - **A documented performer never gets `ai` or `likely_ai`**, whatever the audio, a list or a quote says.
+- **But it has to be the performer who makes the new songs.** AI acts use the names of artists who have stopped. After a silence of five years `rule.py` counts no shows or members, and old songs only if they are at least half of all. Otherwise the verdict is about the new songs alone: `since` in the record says from which day on.
+- **An old date alone proves nothing.** `Recording.older` is the one test of whether a song is from before the generators.
 - **The rule counts songs, not recordings.** `songs()` in `recordings.py` puts the versions of one together.
 - **The order of the sample is fixed, and a skipped song never helps.** Whoever sends the files must not be able to choose the result.
 - **The numbers in `rule.py` come from measurements in the spec.** Change both together, and measure first.
