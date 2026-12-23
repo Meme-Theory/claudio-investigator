@@ -79,18 +79,20 @@ def check(files: tuple[Path, ...], as_json: bool) -> None:
 
 @cli.command()
 @click.argument("sources", nargs=-1, required=True, metavar="LINK... [FILE...]")
+@click.option("--same-artist", is_flag=True, help="You have compared the pages behind the links, and they are the same artist's.")
 @click.option("--record", "folder", type=click.Path(file_okay=False, path_type=Path), help="Keep the artist's record in this folder, and build on what is there.")
 @click.option("--json", "as_json", is_flag=True, help="Print the record instead of a summary.")
-def artist(sources: tuple[str, ...], folder: Path | None, as_json: bool) -> None:
+def artist(sources: tuple[str, ...], same_artist: bool, folder: Path | None, as_json: bool) -> None:
     """Find out whether an artist's releases are AI-generated.
 
     Give a LINK to the artist's page on Apple Music, Spotify, YouTube, Deezer or MusicBrainz, and
-    audio FILES of their recordings. Without files, the command says which recordings to check. With
-    a name instead of a link, it lists the artists who have that name.
+    audio FILES of their recordings. Without files, the command says which songs to check. With a
+    name instead of a link, it lists the artists who have that name.
 
     Needs no API key and uploads nothing. Exits with status 1 if a source or a file could not be read.
     """
-    from .resolve import LinkError, candidates, is_link
+    from .pages import LinkError, is_link
+    from .resolve import candidates
 
     links = [s for s in sources if is_link(s)]
     files = [Path(s) for s in sources if not is_link(s)]
@@ -104,7 +106,7 @@ def artist(sources: tuple[str, ...], folder: Path | None, as_json: bool) -> None
             raise click.ClickException(f"Apple Music cannot be read: {e}") from e
         click.echo("Which one? Run this again with a link:" if found else f"Apple Music has nobody called {name}.")
         for row in found:
-            click.echo(f"  {row['name']:30s}  {row['genre']:20s}  {row['link']}")
+            click.echo(f"  - {row['name']:30s}  {row['genre']:20s}  {row['link']}")
         return
     if missing := [click.format_filename(file) for file in files if not file.is_file()]:
         raise click.UsageError(f"no such file: {', '.join(missing)}")
@@ -114,16 +116,16 @@ def artist(sources: tuple[str, ...], folder: Path | None, as_json: bool) -> None
     except ModuleNotFoundError as e:
         raise click.ClickException(f"{e.name} {NEEDS_AUDIO}") from e
     try:
-        result = investigation.run(links, files, folder)
+        result = investigation.run(links, files, folder, same_artist)
     except LinkError as e:
         raise click.UsageError(str(e)) from e
-    except record.Damaged as e:
+    except record.Unusable as e:
         raise click.ClickException(str(e)) from e
     click.echo(record.text(result.record) if as_json else result.summary())
     if as_json and result.unmatched:
         click.echo(f"Not counted, because no recording has this title and length: {', '.join(e.title for e in result.unmatched)}", err=True)
-    if folder and not result.saved:
-        click.echo("Not saved, because a source could not be read.", err=True)
+    if result.not_saved:
+        click.echo(f"Not saved: {result.not_saved}", err=True)
     if not result.complete:
         sys.exit(1)
 

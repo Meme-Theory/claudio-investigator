@@ -11,7 +11,9 @@ from pathlib import Path
 from typing import Any
 
 from . import record
-from .resolve import GENERATORS_SINCE, Artist, Recording, parse, resolve, songs
+from .record import Earlier, Evidence
+from .recordings import GENERATORS_SINCE, Recording, songs
+from .resolve import Artist, resolve
 from .rule import Decision, Finding, decide
 
 QUESTIONS = {
@@ -26,25 +28,33 @@ QUESTIONS = {
 class Investigation:
     artist: Artist
     findings: list[Finding]  # one per recording
-    unmatched: list[record.Evidence]  # files that are no copy of the artist's recordings
+    unmatched: list[Evidence]  # files that are no copy of the artist's recordings
     decision: Decision
     record: dict[str, Any]
+    earlier: Earlier | None = None  # what the artist's record said before
     saved: Path | None = None
+    not_saved: str | None = None  # why there is no record of this, though one was asked for
 
     @property
     def complete(self) -> bool:
-        """Every source and every file could be read."""
-        return not self.artist.unavailable and None not in [*(f.generated for f in self.findings), *(e.generated for e in self.unmatched)]
+        """Every source and every file could be read, and the record could be written."""
+        checked = [*(f.generated for f in self.findings), *(e.generated for e in self.unmatched)]
+        return not self.artist.unavailable and not self.not_saved and None not in checked
 
     def summary(self) -> str:
+        """For whoever runs the command. Text from elsewhere never starts a line, because GitHub Actions obeys some that do."""
         artist, decision = self.artist, self.decision
-        out = [artist.name or "Name unknown", f"  {', '.join(f'{k} {v}' for k, v in artist.ids.items())}", f"  {_catalogue(artist)}", ""]
-        out += [f"{decision.verdict.value}: {decision.verdict.because}", ""]
+        out = [f"Artist: {artist.name or 'name unknown'}"]
+        out += [f"  - {page.link} ({because})" for page, because in artist.pages.items()]
+        out += [f"  - {_catalogue(artist)}", "", f"{decision.verdict.value}: {decision.verdict.because}"]
+        if self.earlier and self.earlier.verdict.value != decision.verdict.value:
+            out.append(f"On {self.earlier.day} it was {self.earlier.verdict.value}: {self.earlier.verdict.because}")
+        out.append("")
         out += [f"  {question:32s}{getattr(decision, name).value} ({getattr(decision, name).because})" for name, question in QUESTIONS.items()]
 
         def section(title: str, lines: list[str]) -> None:
             if lines:
-                out.extend(["", title, *(f"  {line}" for line in lines)])
+                out.extend(["", title, *(f"  - {line}" for line in lines)])
 
         section("Could not be read. Run this again later", [f"{source}: {why}" for source, why in artist.unavailable.items()])
         section("Recordings checked", [f"{_line(f.recording)}: {f.shows}" for f in self.findings])
@@ -56,61 +66,63 @@ class Investigation:
         if "spotify" not in artist.ids:
             section("Not looked up", ["loved.music lists artists by their Spotify page, and none is known to be this artist's"])
         section("For a person", decision.for_a_person)
-        if decision.generated.value in ("not enough audio", "unclear"):
-            done = [f.recording for f in self.findings if f.generated is not None]
-            section("Recordings to check, chosen at random", [f"{_line(r)}  {r.link or ''}".rstrip() for r in artist.sample() if r not in done])
+        if decision.generated.value in ("not enough audio", "unclear", "some releases"):
+            done = {f.recording for f in self.findings if f.generated is not None}
+            section("Songs to check, in this order", [f"{_line(versions[0])}  {versions[0].link or ''}".rstrip() for versions in artist.sample() if done.isdisjoint(versions)])
         if self.saved:
             out += ["", f"Record: {self.saved}"]
-        return "\n".join(out)
+        return "\n".join(" ".join(line.splitlines()) for line in out)
 
 
 def _catalogue(artist: Artist) -> str:
-    recordings, number = artist.recordings, len(songs(artist.recordings))
+    recordings, by_song = artist.recordings, songs(artist.recordings)
     if not recordings:
-        return "No list of recordings. Apple Music has one, if a link there is known to be the artist's"
-    out = "1 song" if number == 1 else f"{number} songs"
-    if len(recordings) > number:
-        out += f" in {len(recordings)} versions"
-    if years := sorted(r.released[:4] for r in recordings if r.released):
-        out += f" from {years[0]}" if years[0] == years[-1] else f" from {years[0]} to {years[-1]}"
-    if older := sum(any(r.older for r in versions) for versions in songs(recordings).values()):
-        out += f", {older} of them from before {GENERATORS_SINCE}"
-    return out + "".join(f". There can be more: {why}" for why in artist.missing)
+        out = "no list of recordings"
+    else:
+        out = "1 song" if len(by_song) == 1 else f"{len(by_song)} songs"
+        if len(recordings) > len(by_song):
+            out += f" in {len(recordings)} versions"
+        if years := sorted(r.released[:4] for r in recordings if r.released):
+            out += f" from {years[0]}" if years[0] == years[-1] else f" from {years[0]} to {years[-1]}"
+        if older := sum(any(r.older for r in versions) for versions in by_song.values()):
+            out += f", {older} of them from before {GENERATORS_SINCE}"
+    return out + (f". There can be more: {'; '.join(artist.missing)}" if artist.missing else "")
 
 
 def _line(r: Recording) -> str:
     length = f"{int(r.seconds // 60)}:{int(r.seconds % 60):02d}" if r.seconds else "?:??"
-    return f"{r.released or 'no date':10s}  {length:>5s}  {r.title}"
+    doubt = " (date disputed by its ISRC)" if r.date_disputed else ""
+    absent = " (not in the lists now)" if r.absent else ""
+    return f"{r.released or 'no date':10s}  {length:>5s}  {r.title}{doubt}{absent}"
 
 
-def run(links: list[str], files: list[Path], folder: Path | None = None) -> Investigation:
+def run(links: list[str], files: list[Path], folder: Path | None = None, same_artist: bool = False) -> Investigation:
     """Builds on the artist's record in `folder`, if there is one, and keeps the result there.
 
-    Raises LinkError if the links do not lead to one artist, and record.Damaged if a record cannot be read.
+    `same_artist` says that a person has compared the pages behind the links. Raises LinkError if they
+    do not lead to one artist, and record.Unusable if the folder or a record in it cannot be read.
     """
     today = datetime.now(UTC).date().isoformat()
-    artist = resolve(links)
-    path = record.find(folder, artist) if folder else None
-    if path:
-        artist = _build_on(path, links, artist)
+    records = record.load(folder) if folder else {}
+    artist = resolve(links, [tie for known in records.values() for tie in known.ties], same_artist)
+    path = record.find_record(records, artist)
+    earlier = record.read(path) if path else None
+    if earlier:
+        if earlier.name and not artist.name:
+            artist.names[next(iter(artist.pages))] = earlier.name
+        artist.remember(earlier.recordings)
 
     unmatched = [e for e in (record.examine(file, today) for file in files) if not record.attach(artist.recordings, e)]
-    sample = artist.sample()
-    findings = [record.finding(r, r in sample) for r in artist.recordings if r.copies]
+    findings = [record.finding(r) for r in artist.recordings if r.copies]
     decision = decide(artist, findings)
-    result = Investigation(artist, findings, unmatched, decision, record.build(artist, decision, today))
-    if folder and not artist.unavailable:
-        result.saved = path or record.new_path(folder, artist.ids)
-        record.write(result.saved, result.record)
+    result = Investigation(artist, findings, unmatched, decision, record.build(artist, decision, today), earlier)
+    if folder and artist.unavailable:
+        result.not_saved = "a source could not be read"
+    elif folder:
+        path = path or record.new_path(folder, artist)
+        try:
+            record.write(path, result.record)
+            result.saved = path
+        except OSError as e:
+            result.not_saved = f"{path}: {e.strerror or e}"
     return result
-
-
-def _build_on(path: Path, links: list[str], artist: Artist) -> Artist:
-    """The artist with the links, recordings and evidence that the record has."""
-    earlier, recordings = record.read(path)
-    if any(parse(link).key not in artist.pages for link in earlier):
-        artist = resolve(links, known=[*artist.links, *earlier])
-    known = {parse(link).key: link for link in (*earlier, *artist.links)}
-    artist.links = [link for page, link in known.items() if page in artist.pages]
-    artist.remember(recordings)
-    return artist

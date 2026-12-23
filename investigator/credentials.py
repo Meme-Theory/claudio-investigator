@@ -61,8 +61,9 @@ class Label:
         return f"signed label by {self.signer} ({self.software}) {says}{doubt}"
 
     def for_the_record(self) -> Label:
-        """Without names that nobody has verified. Whoever made the file can have written anything there."""
-        return self if self.genuine else replace(self, software="unverified program", signer="an unverified signer")
+        """Without names, unless a known generator signed. Whoever made the file can have written anything there."""
+        known = self.genuine and self.signer in GENERATORS
+        return self if known else replace(self, software="program not verified", signer="somebody other than the known generators")
 
 
 @cache

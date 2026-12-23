@@ -11,11 +11,14 @@ from dataclasses import dataclass, field
 from datetime import date, timedelta
 from typing import NamedTuple
 
-from .resolve import GENERATORS_SINCE, Artist, Recording, plain, songs
+from .recordings import GENERATORS_SINCE, Recording, plain, song, songs
+from .resolve import Artist
 
-SAMPLED = 3  # songs chosen at random that have to be checked before the audio speaks for an artist
-MARKED = 2  # songs with a generator's mark it takes to say anything about an artist ...
-MARKED_SHARE = 0.1  # ... and their share of those checked, so that false alarms do not add up
+SAMPLED = 3  # songs of the sample that have to be checked before the audio speaks for an artist
+GAPS = 0.1  # of the sample that may be skipped, counted from its start
+MARKED = 2  # songs with a generator's mark it takes to say anything about an artist
+FALSE_ALARM = 18 / 3_219  # how often the check finds a fingerprint in a human recording
+BY_CHANCE = 0.01  # marks outside the sample count if false alarms explain them less often than this
 BODY_OF_WORK = 5  # songs from before the generators
 PROLIFIC = 20  # songs within a year by an artist who has none from before the generators
 
@@ -27,7 +30,6 @@ class Finding:
     recording: Recording
     generated: bool | None  # True: a fingerprint, or the generator's own label. None: could not be checked
     shows: str  # in words
-    sampled: bool = False  # chosen at random, not by the submitter
     look_at: str | None = None  # something that only a person can judge
 
 
@@ -48,44 +50,60 @@ class Decision:
 
 def decide(artist: Artist, findings: list[Finding]) -> Decision:
     everything = songs(artist.recordings)
-    older = [song for song, versions in everything.items() if any(r.older for r in versions)]
-    newer = [versions for versions in everything.values() if not all(r.older for r in versions)]
+    older = {name for name, versions in everything.items() if any(r.older for r in versions)}
+    newer = [versions for name, versions in everything.items() if name not in older]
     body_of_work = len(older) >= BODY_OF_WORK
     documents = _documents(artist)
     listings = artist.listings
     listed_on = " and ".join(x.source for x in listings)
 
-    heard = [f for f in findings if f.generated is not None]
-    checked = songs(f.recording for f in heard if not f.recording.older)
-    marked = songs(f.recording for f in heard if not f.recording.older and f.generated)
-    impossible = songs(f.recording for f in heard if f.recording.older and f.generated)
-    sampled = [f for f in heard if f.sampled]
-    needed = min(SAMPLED, len(newer)) or SAMPLED
-    enough = len(sampled) >= needed
+    # A mark in one version marks the song
+    heard: dict[str, bool] = {}
+    for f in findings:
+        if f.generated is not None:
+            name = song(f.recording.title)
+            heard[name] = heard.get(name, False) or f.generated
+    checked = heard.keys() - older
+    marked = {name for name in checked if heard[name]}
+    impossible = {name for name in heard.keys() & older if heard[name]}
+
+    # The sample in its order, with None for a song that was skipped. The submitter may know why, so it counts
+    # against whatever the others show
+    sample = [heard.get(song(versions[0].title)) for versions in artist.sample()]
+    needed = min(SAMPLED, len(sample)) or SAMPLED
+    starts = [sample[:length] for length in range(1, len(sample) + 1)]
+    enough = any(start.count(None) < GAPS * len(start) for start in starts[needed - 1 :])
     clean = enough and not marked
-    past = bool(older) and not newer  # there is nothing to check
-    against_lists = len(marked) < MARKED_SHARE * len(sampled)  # part of the sample was checked and is clean
+    against_lists = any(len(marked) + start.count(None) < GAPS * len(start) for start in starts)
+    past = bool(older) and not newer and not artist.missing  # there is nothing to check
     rate = 0 if older else most_in_a_year(newer)
     doubtful = not body_of_work and not documents and (bool(listings) or rate >= PROLIFIC)
 
     # ---------- was the audio generated? ----------
     count = f"a generator's mark in {len(marked)} of {_songs(len(checked))} checked"
-    # The sample speaks for the songs that came out since 2023. The older ones are clear
-    share = sum(f.generated is True for f in sampled) / len(sampled) * (1 - len(older) / len(everything)) if sampled else 0.0
-    if enough and share > 0.5 and len(marked) >= MARKED:
+    in_sample = sample.count(True)
+    share = 0.0
+    if in_sample:
+        # The sample speaks for the songs that came out since 2023. The older ones are clear
+        share = max((start.count(True) / len(start) for start in starts[needed - 1 :]), default=0.0)
+        share = min(share, in_sample / (len(sample) - sample.count(None))) * len(newer) / len(everything)
+    if in_sample >= MARKED and share > 0.5:
         generated = Answer("most releases", count)
-    elif len(marked) >= max(MARKED, MARKED_SHARE * len(checked)):
+    elif in_sample >= MARKED or (len(marked) >= MARKED and by_chance(len(marked), sum(map(len, newer))) < BY_CHANCE):
         generated = Answer("some releases", count)
     elif marked:
         generated = Answer("unclear", f"{count}, which can be a false alarm")
     elif len(impossible) >= MARKED:
-        generated = Answer("unclear", f"a generator's mark in {_songs(len(impossible))} dated before {GENERATORS_SINCE}: the dates or the check must be wrong")
+        generated = Answer("unclear", f"a generator's mark in {_songs(len(impossible))} that first came out before {GENERATORS_SINCE}")
     elif past:
         generated = Answer("none found", f"everything was released before {GENERATORS_SINCE}")
     elif not artist.recordings:
         generated = Answer("not enough audio", "no list of the artist's recordings to choose from")
+    elif not sample:
+        generated = Answer("not enough audio", f"no song from {GENERATORS_SINCE} or later to check")
     elif not enough:
-        generated = Answer("not enough audio", f"{len(sampled)} of the {_songs(needed)} needed")
+        which = f"the first {needed} songs of the sample" if len(sample) > needed else _songs(needed)
+        generated = Answer("not enough audio", f"{needed - sample[:needed].count(None)} of {which} checked")
     elif doubtful:
         doubt = f"the artist is on {listed_on}" if listings else f"{_songs(rate)} came out within a year"
         generated = Answer("unclear", f"no known fingerprint in {_songs(len(checked))}, but {doubt}")
@@ -102,7 +120,7 @@ def decide(artist: Artist, findings: list[Finding]) -> Decision:
     # ---------- whose page is it? ----------
     if artist.others:
         page = Answer("shared", f"MusicBrainz also has there: {'; '.join(artist.others)}")
-    elif several and (body_of_work or (documents and generated.value == "some releases")):
+    elif several and (body_of_work or documents):
         page = Answer("mixed releases", "generated recordings on the page of a documented performer")
     elif artist.entry:
         page = Answer("own", "MusicBrainz has no other artist there")
@@ -124,40 +142,54 @@ def decide(artist: Artist, findings: list[Finding]) -> Decision:
             if generated.value == "none found" and documents and not listings:
                 return Answer("human", f"a documented performer with a body of work from before {GENERATORS_SINCE}")
             return Answer("likely_human", f"a body of work from before {GENERATORS_SINCE}")
+
+        suspicion = _suspicion()
+        if suspicion and documents:
+            return Answer("unclear", f"{suspicion.because}, but there is a documented performer")
+        if suspicion:
+            return suspicion
+        if generated.value == "none found" and disclosed.value == "none found" and (documents or (past and not listings)):
+            return Answer("likely_human", "a documented performer, and no known fingerprint" if documents else generated.because)
+        if generated.value == "unclear":
+            return Answer("unclear", generated.because)
+        if past:
+            return Answer("unclear", f"{generated.because}, but the artist is on {listed_on}")
+        if clean:
+            return Answer("unclear", "no known fingerprint, which does not prove that a person made the recordings")
+        return Answer("unclear", "nothing settles it")
+
+    def _suspicion() -> Answer | None:
+        """What speaks for "ai" or "likely_ai"."""
         if generated.value == "most releases":
             return Answer("ai", "most releases are generated")
         if disclosed.value == "yes" and not clean and not past:
             return Answer("ai", "the artist says so")
         if generated.value == "some releases":
-            reason = "some releases are generated"
-        elif disclosed.value == "yes":
-            reason = "the artist says so, though " + (generated.because if past else "no known fingerprint was found")
-        elif disclosed.value == "partly" and not clean and not past:
-            reason = "the artist says that AI had a part in it"
-        elif listings and generated.value != "none found" and not against_lists:
-            reason = f"on the word of {listed_on}" + (f", and {count}" if marked else " alone")
-        elif generated.value == "none found" and disclosed.value == "none found" and (documents or (past and not listings)):
-            return Answer("likely_human", "a documented performer, and no known fingerprint" if documents else generated.because)
-        elif generated.value == "unclear":
-            return Answer("unclear", generated.because)
-        elif past:
-            return Answer("unclear", f"{generated.because}, but the artist is on {listed_on}")
-        elif clean:
-            return Answer("unclear", "no known fingerprint, which does not prove that a person made the recordings")
-        else:
-            return Answer("unclear", "nothing settles it")
-        return Answer("unclear", f"{reason}, but there is a documented performer") if documents else Answer("likely_ai", reason)
+            return Answer("likely_ai", "some releases are generated")
+        if disclosed.value == "yes":
+            return Answer("likely_ai", "the artist says so, though " + (generated.because if past else "no known fingerprint was found"))
+        if disclosed.value == "partly" and not clean and not past:
+            return Answer("likely_ai", "the artist says that AI was used")
+        if listings and generated.value != "none found" and not against_lists:
+            return Answer("likely_ai", f"on the word of {listed_on}" + (f", and {count}" if marked else " alone"))
+        return None
 
     # ---------- what is left for a person ----------
+    def titles(names: set[str]) -> str:
+        return ", ".join(dict.fromkeys(f.recording.title for f in findings if f.generated and song(f.recording.title) in names))
+
     todo = [*artist.notes, *(f"{f.recording.title}: {f.look_at}" for f in findings if f.look_at)]
     if marked:
-        titles = dict.fromkeys(r.title for versions in marked.values() for r in versions)
-        todo.append(f"Listen, and compare the files with what is published: {', '.join(titles)}")
+        todo.append(f"Listen, and compare the files with what is published: {titles(marked)}")
+    if impossible:
+        todo.append(f"A generator's mark in songs that first came out before {GENERATORS_SINCE}. Find out whether the date, the file or the check is wrong: {titles(impossible)}")
+    if disputed := [r.title for r in artist.recordings if r.date_disputed]:
+        todo.append(f"Dated before {GENERATORS_SINCE}, but with ISRCs from later, so they count as new: {', '.join(disputed)}")
     if page.value == "mixed releases":
         todo.append("Find out who released the generated recordings. Other people's uploads can end up on an artist's page")
     if doubtful and clean:
         todo.append("Listen: this may be a generator the check does not know")
-    done = {plain(f.recording.title) for f in heard}
+    done = {plain(f.recording.title) for f in findings if f.generated is not None}
     for x in listings:
         if objected := [r["title"] for r in x.recordings if plain(r["title"]) not in done]:
             todo.append(f"Check the recordings that {x.source} objects to: {', '.join(objected[:5])}")
@@ -167,6 +199,15 @@ def decide(artist: Artist, findings: list[Finding]) -> Decision:
 
 def _songs(number: int) -> str:
     return f"{number} song" if number == 1 else f"{number} songs"
+
+
+def by_chance(marks: int, recordings: int) -> float:
+    """How likely it is that at least this many of an artist's recordings are false alarms, if a person made them all."""
+    exactly, fewer = (1 - FALSE_ALARM) ** recordings, 0.0
+    for number in range(marks):
+        fewer += exactly
+        exactly *= (recordings - number) / (number + 1) * FALSE_ALARM / (1 - FALSE_ALARM)
+    return 1 - fewer
 
 
 def most_in_a_year(by_song: Iterable[list[Recording]]) -> int:

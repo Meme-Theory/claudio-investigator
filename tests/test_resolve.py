@@ -2,201 +2,35 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime, timedelta
+
 import pytest
 import requests
 import responses
 
 from investigator import resolve as r
 from investigator import web
+from investigator.pages import LinkError, parse
+from investigator.recordings import Recording, song
 
 SPOTIFY = "https://open.spotify.com/artist/0TestArtist00000000001"
 OTHER_SPOTIFY = "https://open.spotify.com/artist/0TestArtist00000000002"
-APPLE = "https://music.apple.com/gb/artist/111"
+APPLE, OTHER_APPLE = "https://music.apple.com/gb/artist/111", "https://music.apple.com/us/artist/222"
+YOUTUBE, DEEZER = "https://www.youtube.com/channel/UC0123456789abcdefghijkl", "https://www.deezer.com/artist/5"
 MB, OTHER_MB = "11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"
+ENTRY, OTHER_ENTRY = (f"https://musicbrainz.org/artist/{mbid}" for mbid in (MB, OTHER_MB))
 
 
-def rec(title: str, released: str | None = "2024-05-17", seconds: float | None = 180, *isrcs: str) -> r.Recording:
-    return r.Recording(title, released, seconds, list(isrcs))
+def rec(title: str, released: str | None = "2024-05-17", seconds: float | None = 180, **more) -> Recording:
+    return Recording(title, released, seconds, **more)
 
 
 def titles(artist: r.Artist) -> list[str]:
     return [x.title for x in artist.recordings]
 
 
-# ---------- links ----------
-
-
-@pytest.mark.parametrize(
-    ("link", "platform", "value"),
-    [
-        ("https://open.spotify.com/artist/0TestArtist00000000001?si=abc", "spotify", "0TestArtist00000000001"),
-        ("https://open.spotify.com/intl-de/artist/0TestArtist00000000001", "spotify", "0TestArtist00000000001"),
-        ("open.spotify.com/artist/0TestArtist00000000001", "spotify", "0TestArtist00000000001"),
-        ("spotify:artist:0TestArtist00000000001", "spotify", "0TestArtist00000000001"),
-        ("https://music.apple.com/us/artist/some-name/111", "apple", "111"),
-        ("https://music.apple.com/artist/111", "apple", "111"),
-        ("https://itunes.apple.com/gb/artist/some-name/id111?uo=4", "apple", "111"),
-        ("https://www.youtube.com/channel/UC0123456789abcdefghijkl", "youtube", "UC0123456789abcdefghijkl"),
-        ("https://music.youtube.com/channel/UC0123456789abcdefghijkl", "youtube", "UC0123456789abcdefghijkl"),
-        ("https://www.youtube.com/@some.name/videos", "youtube", "@some.name"),
-        ("https://www.youtube.com/@some.name%3Fsi%3DShareCode123", "youtube", "@some.name"),  # encoded on the way
-        ("https://www.youtube.com/@%E0%A4%B9%E0%A4%BF%E0%A4%A8%E0%A5%8D%E0%A4%A6%E0%A5%80", "youtube", "@\u0939\u093f\u0928\u094d\u0926\u0940"),
-        ("https://www.deezer.com/en/artist/222", "deezer", "222"),
-        (f"https://musicbrainz.org/artist/{MB}", "musicbrainz", MB),
-    ],
-)
-def test_links_give_platform_and_id(link, platform, value):
-    page = r.parse(link)
-    assert (page.platform, page.id) == (platform, value)
-    assert r.is_link(link)
-    assert r.parse(page.link) == page, "the plain address has to lead to the same page"
-
-
-@pytest.mark.parametrize(
-    "link",
-    [
-        "https://open.spotify.com/track/0TestArtist00000000001",
-        "https://music.apple.com/us/album/some-name/111",
-        "https://www.youtube.com/watch?v=abcdefghijk",
-        "https://open.spotify.com.example.org/artist/0TestArtist00000000001",
-        "https://example.com/artist/111",
-        "https://[open.spotify.com/artist/0TestArtist00000000001",
-        "https://www.youtube.com/@some.name%00",
-        "https://www.youtube.com/@some.name&si=ShareCode123",
-    ],
-)
-def test_other_links_are_refused(link):
-    with pytest.raises(r.LinkError):
-        r.parse(link)
-
-
-@pytest.mark.parametrize("text", ["Some Name", "song.mp3", "music/some name.wav", "AC/DC", "Dr. Dre"])
-def test_names_and_files_are_no_links(text):
-    assert not r.is_link(text)
-
-
-# ---------- recordings ----------
-
-
-def test_titles_are_compared_without_guests_and_punctuation():
-    assert r.plain("Don\u2019t Stop! (feat. Somebody)") == r.plain("dont stop [ft. Somebody Else]") == "dontstop"
-    assert r.plain("Don't Stop (Live)") != r.plain("Don't Stop")
-    assert len(r.merge([r.Recording("🌊", seconds=60), r.Recording("🔥", seconds=60)])) == 2, "titles without letters are titles too"
-
-
-@pytest.mark.parametrize(
-    "title",
-    ["Night Drive (Radio Edit)", "Night Drive (feat. Somebody) [Slowed]", "Night Drive - Live", "Night Drive (Remastered 2024)", "Night Drive (Take 2)", "NIGHT DRIVE (But It Hits Hard) [Rock Cover]"],
-)
-def test_versions_of_a_song(title):
-    assert r.song(title) == r.song("Night Drive")
-
-
-@pytest.mark.parametrize("title", ["Night Drive (Part 2)", "Night Drive II", "Night Drive (Act II)", "Night Drive - The Return", "Night Drives", "(Drive)", "🌊"])
-def test_other_songs(title):
-    assert r.song(title) and r.song(title) != r.song("Night Drive")
-
-
-@pytest.mark.parametrize(
-    ("text", "known"),
-    [
-        ("2024-05-17", "2024-05-17"), ("2024-05", "2024-05"), ("2024", "2024"), ("2024-??-17", "2024"), ("2023-00-00", "2023"),
-        ("2024-02-30", "2024-02"), ("????-05-17", None), ("0000", None), ("", None), (None, None),
-    ],
-)  # fmt: skip
-def test_dates_keep_what_is_known(text, known):
-    assert r.known_date(text) == known
-
-
-def test_isrc_year():
-    assert r.isrc_year("USS1Z2400001") == 2024
-    assert r.isrc_year("GBAYE6900001") == 1969
-    assert r.isrc_year("not a code") is None
-
-
-def test_recordings_from_before_the_generators():
-    assert rec("a", "2022-12-31").older and rec("a", "2019").older
-    assert not rec("a", "2023-01-01").older
-    assert not rec("a", None).older
-
-
-def test_a_date_that_every_isrc_contradicts_does_not_count():
-    assert rec("a", "2019-01-01", 180, "USS1Z2400001").date_disputed
-    assert not rec("a", "2019-01-01", 180, "USS1Z2400001").older
-    assert rec("a", "2019-01-01", 180, "USS1Z1900001", "USS1Z2400001").older
-
-
-def test_merging_keeps_the_earliest_date_and_every_isrc():
-    merged = r.merge(
-        [
-            rec("Same (feat. X)", "2024-05-17", 180.4, "USS1Z2400001"),
-            rec("same", "2024-03-01", 179, "USS1Z2400002"),
-            rec("Same", "2021-01-01", 240),  # another version
-            rec("First", "2020-01-01"),
-        ]
-    )
-    assert [(x.title, x.released) for x in merged] == [("First", "2020-01-01"), ("Same", "2021-01-01"), ("Same (feat. X)", "2024-03-01")]
-    assert merged[-1].isrcs == ["USS1Z2400001", "USS1Z2400002"]
-
-
-@pytest.mark.parametrize(("dates", "kept"), [(("2025-03-01", "2025"), "2025-03-01"), (("2025", "2025-03"), "2025-03"), (("2024", "2025-03-01"), "2024"), ((None, "2024"), "2024")])
-def test_a_bare_year_does_not_replace_a_full_date(dates, kept):
-    for order in (dates, dates[::-1]):
-        assert r.merge([rec("a", d) for d in order])[0].released == kept
-
-
-def test_a_record_does_not_bring_back_somebody_elses_page():
-    """Apple page 222 was taken for this artist's until MusicBrainz was corrected."""
-    artist = r.Artist(recordings=[r.Recording("Mine", pages=["apple 111"])])
-    artist.add(r.Page("apple", "111"))
-    theirs = [r.Recording("Theirs", pages=["apple 222"]), r.Recording("Theirs and Checked", pages=["apple 222"], copies=["evidence"])]
-    artist.remember([r.Recording("Taken Down", pages=["apple 111", "apple 222"]), *theirs])
-    assert titles(artist) == ["Mine", "Taken Down"]
-    assert artist.notes == ["Taken out of the record, because the page that lists them is not this artist's: Theirs and Checked"]
-
-
-def test_what_the_pages_say_now_counts_more_than_a_record():
-    now = [rec("Backdated", "2024-05-17")]
-    (merged, gone) = sorted(r.merge(now, [rec("Backdated", "2015-01-01"), rec("Taken Down", "2024-02-01")]), key=lambda x: x.title)
-    assert (merged.released, gone.released) == ("2024-05-17", "2024-02-01")
-
-
-@pytest.mark.parametrize(
-    ("title", "seconds", "isrc", "found"),
-    [
-        ("night drive", 181, None, "Night Drive"),
-        ("02 - Some Name - Night Drive", 181, None, "Night Drive"),
-        ("Night Drive (Remastered)", 300, None, "Night Drive (Remastered)"),
-        ("Night Drive", 300, None, "Night Drive (Remastered)"),
-        ("Chapter I", 120, None, "Chapter I"),
-        ("Chapter II", 120, None, None),  # not "Chapter I" and more
-        ("Some Name - Chapter I (Official Audio)", 121, None, "Chapter I"),
-        ("something else", 100, "USS1Z2400001", "Night Drive"),
-        ("Night Drive", 200, None, None),  # another length
-        ("Night Drive", None, None, None),  # a file that cannot be read
-        ("Go", 180, None, None),  # too short to look for inside other titles
-        ("Unknown", 180, None, None),
-    ],
-)
-def test_files_are_matched_by_isrc_or_by_title_and_length(title, seconds, isrc, found):
-    known = [rec("Night Drive", "2024-01-01", 180, "USS1Z2400001"), rec("Night Drive (Remastered)", "2024-01-01", 300), rec("Gone", "2024-01-01", 180), rec("Chapter I", "2024-01-01", 120)]
-    match = r.find(known, title, seconds, isrc)
-    assert (match and match.title) == found
-
-
-def test_the_sample_is_the_same_for_everyone():
-    new, old = [rec(f"New {i}") for i in range(40)], [rec(f"Old {i}", "2015-01-01") for i in range(40)]
-    sample = r.Artist(recordings=[*new, *old]).sample()
-    assert len(sample) == r.SAMPLE
-    assert not any(x.older for x in sample)
-    assert sample == r.Artist(recordings=[*old, *reversed(new)]).sample()
-
-
-def test_the_sample_has_one_recording_of_a_song():
-    versions = [rec(f"New {i}{version}") for i in range(4) for version in ("", " (Slowed)", " (Radio Edit)")]
-    sample = r.Artist(recordings=versions).sample()
-    assert sorted(r.song(x.title) for x in sample) == ["new0", "new1", "new2", "new3"]
-    assert len({x.title for x in sample if "(" in x.title}) >= 1, "any version can be the one"
+def pages(artist: r.Artist) -> dict[str, str]:
+    return {page.link: because for page, because in artist.pages.items()}
 
 
 # ---------- links -> artist ----------
@@ -213,44 +47,102 @@ def test_a_spotify_link_leads_to_the_other_pages_and_the_recordings(internet):
     artist = r.resolve([SPOTIFY])
     assert artist.name == "Some Name"
     assert artist.ids == {"spotify": "0TestArtist00000000001", "apple": "111", "musicbrainz": MB}
-    assert (artist.store, artist.links) == ("gb", [SPOTIFY])
+    assert pages(artist) == {SPOTIFY: "given", ENTRY: "MusicBrainz", APPLE: "MusicBrainz"}
     assert [(x.title, x.released, x.isrcs) for x in artist.recordings] == [("Three", "2024", []), ("One", "2024-02-01", ["USS1Z2400001"]), ("Two", "2024-05-17", [])]
-    assert artist.recordings[1].pages == ["apple 111", f"musicbrainz {MB}"]
+    assert artist.recordings[1].pages == [parse(APPLE), parse(ENTRY)]
     assert not any((artist.notes, artist.others, artist.unavailable, artist.missing))
 
 
-def test_the_current_page_comes_before_an_earlier_one(internet):
-    internet.artist(MB, "Some Name", (OTHER_SPOTIFY, SPOTIFY, APPLE))
-    internet.entries[MB]["relations"][0]["ended"] = True
+@pytest.mark.parametrize(
+    ("given", "in_musicbrainz"),
+    [
+        ("https://www.youtube.com/@%E0%A4%A8%E0%A4%BE%E0%A4%AE", "https://www.youtube.com/@\u0928\u093e\u092e"),
+        ("https://www.youtube.com/@Some.Name", "https://www.youtube.com/@Some.Name"),
+        ("https://www.youtube.com/@Some.Name", "https://www.youtube.com/@some.name"),
+        ("https://www.youtube.com/@some.name", "https://music.youtube.com/@some.name"),
+        ("https://music.apple.com/us/artist/some-name/111", "https://itunes.apple.com/us/artist/id111"),
+        ("https://music.apple.com/us/artist/111", "https://itunes.apple.com/artist/id111"),
+        ("https://music.apple.com/us/artist/111", "https://music.apple.com/my/artist/111"),
+        ("https://music.apple.com/hr/artist/111", "https://music.apple.com/hr/artist/111"),
+    ],
+)
+def test_the_forms_of_an_address(internet, given, in_musicbrainz):
+    internet.artist(MB, "Some Name", (in_musicbrainz,))
     internet.album("111", "Some Name", ["One"])
-    assert r.resolve([APPLE]).ids["spotify"] == "0TestArtist00000000001"
-    assert not r.resolve([OTHER_SPOTIFY]).notes, "the earlier one is the artist's as well"
+    assert r.resolve([given]).entry["id"] == MB
 
 
-def test_a_handle_in_another_script(internet):
-    internet.artist(MB, "Some Name", ("https://www.youtube.com/@\u0928\u093e\u092e",))
-    assert r.resolve(["https://www.youtube.com/@%E0%A4%A8%E0%A4%BE%E0%A4%AE"]).name == "Some Name"
+def test_nothing_is_asked_for_twice(internet):
+    internet.artist(MB, "Some Name", (SPOTIFY, APPLE, OTHER_APPLE, YOUTUBE))
+    internet.album("111", "Some Name", ["One"])
+    for links in ([SPOTIFY], [APPLE, ENTRY]):
+        internet.asked.clear()
+        r.resolve(links)
+        assert len(internet.asked) == len(set(internet.asked)) > 5
 
 
-def test_songs_that_only_feature_the_artist_are_left_out(internet):
+def test_every_page_of_the_artist_is_read(internet):
+    """Apple has some artists twice, and what one page lacks can be what protects them."""
+    internet.artist(MB, "Some Name", (SPOTIFY, APPLE, OTHER_APPLE))
+    internet.album("111", "Some Name", ["New"])
+    internet.album("222", "Some Name", ["Old"], released="2004-05-17")
+    for link in (SPOTIFY, APPLE, OTHER_APPLE, ENTRY):
+        assert titles(r.resolve([link])) == ["Old", "New"]
+
+
+def test_only_the_artists_own_songs_count(internet):
+    internet.artist(MB, "Some Name", (APPLE,))
     internet.album("111", "Some Name", ["Mine"])
     internet.songs["111"][1].append({**internet.songs["111"][1][0], "trackName": "Not Mine", "artistId": 999})
-    assert titles(r.resolve([APPLE])) == ["Mine"]
+    credit = [{"artist": {"id": OTHER_MB}}, {"artist": {"id": MB}}]
+    internet.recordings[MB] = [
+        {"title": "Ours", "first-release-date": "2004", "length": 180_000, "artist-credit": credit[::-1]},
+        {"title": "Not Mine Either", "first-release-date": "2004", "length": 180_000, "artist-credit": credit},
+    ]
+    assert titles(r.resolve([APPLE])) == ["Ours", "Mine"]
 
 
-def test_an_artist_whom_apple_does_not_know(internet):
-    artist = r.resolve([APPLE])
-    assert artist.recordings == []
-    assert "no artist 111" in artist.notes[0]
+def test_songs_that_are_not_out_yet_are_left_out(internet):
+    today = datetime.now(UTC).date()
+    internet.artist(MB, "Some Name", (APPLE,))
+    internet.album("111", "Some Name", ["Out Today"], released=today.isoformat())
+    internet.album("111", "Some Name", ["Not Yet"], released=(today + timedelta(days=9)).isoformat())
+    internet.album("111", "Some Name", ["Announced"])
+    del internet.songs["111"][1][-1]["releaseDate"]
+    internet.recordings[MB] = [{"title": "Next Year", "first-release-date": str(today.year + 1), "length": 180_000}]
+    assert titles(r.resolve([APPLE])) == ["Out Today"]
 
 
-def test_lists_that_are_cut_off_say_so(internet):
+def test_lists_that_can_be_incomplete_say_so(internet):
     internet.artist(MB, "Some Name", (SPOTIFY, APPLE))
     internet.album("111", "Some Name", [f"New {i}" for i in range(260)])
     internet.recordings[MB] = [{"title": f"Old {i}", "first-release-date": "2004", "length": 180_000} for i in range(140)]
     artist = r.resolve([SPOTIFY])
     assert len(artist.recordings) == 300
-    assert artist.missing == ["only 100 of the 140 recordings in MusicBrainz were read", "Apple gives out 200 songs at most"]
+    assert artist.missing == ["Apple gives out 200 songs at most", "only 100 of the 140 recordings in MusicBrainz were read"]
+    assert r.resolve([OTHER_SPOTIFY]).missing == ["no page on Apple Music is known to be this artist's"]
+    assert r.resolve([OTHER_APPLE]).missing == ["Apple has no artist 222 in its us store"]
+    assert r.resolve([OTHER_APPLE.replace("/us/", "/jp/")]).missing == ["Apple has no artist 222 in its us or jp store"]
+
+
+def test_the_store_in_the_link_does_not_choose_the_sample(internet):
+    """Of an artist with more songs than Apple gives out, every store gives out others."""
+    internet.album("222", "Some Name", [f"New {i}" for i in range(250)], only_in="us")
+    internet.album("222", "Some Name", [f"Other {i}" for i in range(250)], only_in="jp")
+    american, japanese = (r.resolve([OTHER_APPLE.replace("/us/", f"/{store}/")]) for store in ("us", "jp"))
+    assert (len(american.recordings), len(japanese.recordings)) == (200, 400)
+    assert [versions[0].title for versions in american.sample()] == [versions[0].title for versions in japanese.sample()]
+
+
+def test_songs_that_only_the_store_in_the_link_has(internet):
+    """They can be the older ones that protect a performer."""
+    internet.album("222", "Some Name", ["New"])
+    internet.album("222", "Some Name", [f"Old {i}" for i in range(6)], released="2004-05-17", only_in="jp")
+    internet.album("222", "Some Name", [f"New {i}" for i in range(6)], only_in="jp")
+    assert titles(r.resolve([OTHER_APPLE])) == ["New"]
+    artist = r.resolve([OTHER_APPLE.replace("/us/", "/jp/")])
+    assert len(artist.recordings) == 13 and sum(x.older for x in artist.recordings) == 6
+    assert artist.sample()[0][0].title == "New" and len(artist.sample()) == 7
 
 
 def test_a_page_shared_by_two_artists_needs_a_choice(internet):
@@ -259,16 +151,24 @@ def test_a_page_shared_by_two_artists_needs_a_choice(internet):
     internet.artist(OTHER_MB, "Some Name", (SPOTIFY,), "producer")
     internet.album("111", "Some Name", ["One"])
 
-    with pytest.raises(r.LinkError, match="several artists share this page") as e:
+    with pytest.raises(LinkError, match="several artists share this page") as e:
         r.resolve([SPOTIFY])
-    assert "rock band, 2002-2006" in str(e.value) and f"https://musicbrainz.org/artist/{OTHER_MB}" in str(e.value)
+    assert "rock band, 2002-2006" in str(e.value) and OTHER_ENTRY in str(e.value)
 
-    artist = r.resolve([SPOTIFY, f"https://musicbrainz.org/artist/{MB}"])
+    artist = r.resolve([SPOTIFY, ENTRY])
     assert artist.ids == {"musicbrainz": MB, "apple": "111"}, "the shared page identifies nobody"
-    assert artist.links == [f"https://musicbrainz.org/artist/{MB}"]
     assert titles(artist) == ["One"]
     assert len(artist.others) == 1 and "producer" in artist.others[0]
     assert not artist.notes, "the submitter did nothing wrong"
+
+
+def test_links_that_are_all_shared_can_still_lead_to_one_artist(internet):
+    internet.artist(MB, "Some Name", (SPOTIFY, YOUTUBE, APPLE))
+    internet.artist(OTHER_MB, "Some Name", (SPOTIFY,), "producer")
+    internet.artist("33333333-3333-4333-8333-333333333333", "Other Name", (YOUTUBE,))
+    internet.album("111", "Some Name", ["One"])
+    artist = r.resolve([SPOTIFY, YOUTUBE])
+    assert pages(artist) == {ENTRY: "MusicBrainz", APPLE: "MusicBrainz"} and titles(artist) == ["One"]
 
 
 def test_a_shared_apple_page_is_not_read(internet):
@@ -282,107 +182,141 @@ def test_a_shared_apple_page_is_not_read(internet):
         assert artist.others
 
 
+def test_the_artists_of_a_label_can_share_a_channel(internet):
+    internet.artist(MB, "Some Name", (SPOTIFY, APPLE, YOUTUBE))
+    internet.artist(OTHER_MB, "Other Name", (YOUTUBE,))
+    internet.album("111", "Some Name", ["One"])
+    artist = r.resolve([SPOTIFY, YOUTUBE])
+    assert artist.ids == {"spotify": "0TestArtist00000000001", "musicbrainz": MB, "apple": "111"}
+    assert not artist.others, "that makes the page with the songs nobody else's"
+
+    internet.album("222", "New Act", ["Two"])  # an act of the same label that MusicBrainz does not know
+    artist = r.resolve([YOUTUBE, OTHER_APPLE])
+    assert (artist.name, artist.ids) == ("New Act", {"apple": "222"})
+    (note,) = artist.notes
+    assert note.startswith(f"{YOUTUBE} was not used, because MusicBrainz has it as a page of Some Name") and "Other Name" in note
+
+
 def test_links_to_different_artists_are_refused(internet):
     internet.artist(MB, "Some Name", (SPOTIFY,))
     internet.artist(OTHER_MB, "Other Name", (APPLE,))
-    for links in ([SPOTIFY, APPLE], [f"https://musicbrainz.org/artist/{MB}", APPLE]):
-        with pytest.raises(r.LinkError, match=r"different artists.*Other Name"):
-            r.resolve(links)
-    with pytest.raises(r.LinkError, match="two different spotify pages"):
-        r.resolve([SPOTIFY, OTHER_SPOTIFY])
-    handle = "https://www.youtube.com/@some.name"
-    assert r.resolve([handle, handle.upper().replace("HTTPS://WWW.YOUTUBE.COM", "https://www.youtube.com")]).links == [handle], "a handle in capitals is the same"
-    with pytest.raises(r.LinkError, match="MusicBrainz has no artist 33333333"):
+    for links in ([SPOTIFY, APPLE], [ENTRY, APPLE], [ENTRY, OTHER_ENTRY]):
+        with pytest.raises(LinkError, match=r"different artists.*Other Name"):
+            r.resolve(links, same_artist=True)
+    with pytest.raises(LinkError, match="MusicBrainz has no artist 33333333"):
         r.resolve(["https://musicbrainz.org/artist/33333333-3333-4333-8333-333333333333"])
 
 
 def test_a_musicbrainz_entry_that_was_merged_into_another(internet):
     internet.artist(MB, "Some Name", (SPOTIFY,))
-    internet.entries[OTHER_MB] = internet.entries[MB]  # the earlier ID leads to the entry with the new one
-    artist = r.resolve([f"https://musicbrainz.org/artist/{OTHER_MB}"])
-    assert artist.ids == {"musicbrainz": MB, "spotify": "0TestArtist00000000001"}
-    assert not artist.notes
+    earlier = "00000000-0000-4000-8000-000000000000"
+    internet.entries[earlier] = internet.entries[MB]  # the earlier ID leads to the entry with the new one
+    link = f"https://musicbrainz.org/artist/{earlier}"
+    for links in ([link], [link, SPOTIFY], [link, ENTRY]):
+        artist = r.resolve(links)
+        assert artist.ids == {"musicbrainz": MB, "spotify": "0TestArtist00000000001"}
+        assert parse(link) in artist.pages and not artist.notes
+
+
+def test_the_order_of_the_links_makes_no_difference(internet):
+    internet.artist(MB, "Some Name", (SPOTIFY, APPLE, YOUTUBE))
+    internet.album("111", "Some Name", ["One"])
+    one, other = r.resolve([SPOTIFY, APPLE, YOUTUBE]), r.resolve([YOUTUBE, APPLE, SPOTIFY, SPOTIFY])
+    assert (list(one.pages.items()), titles(one)) == (list(other.pages.items()), titles(other))
+
+    american, asked = APPLE.replace("/gb/", "/us/"), []
+    for links in ([APPLE, american], [american, APPLE]):
+        internet.asked.clear()
+        r.resolve(links)
+        asked.append(sorted(internet.asked))
+    assert asked[0] == asked[1]
 
 
 # ---------- which links belong together ----------
 
 
-def test_a_link_that_nothing_ties_to_the_artist_is_not_used(internet):
+def test_links_that_nothing_ties_together_are_refused(internet):
     """Somebody pairs a performer's Spotify page with a generated act of the same name on Apple Music, or the other way round."""
     internet.artist(MB, "Some Name", (SPOTIFY,), shows=3)
     internet.recordings[MB] = [{"title": f"Old {i}", "first-release-date": "2004", "length": 180_000} for i in range(6)]
     internet.album("111", "Some Name", ["Old 1", "Old 2", *(f"New {i}" for i in range(6))])
-    for links in ([SPOTIFY, APPLE], [APPLE, f"https://musicbrainz.org/artist/{MB}"]):
-        artist = r.resolve(links)
-        assert titles(artist) == [f"Old {i}" for i in range(6)]
-        assert "apple" not in artist.ids and APPLE not in artist.links
-        (note,) = artist.notes
-        assert note.startswith(f"No source shows that {APPLE} belongs to this artist, so it was not used")
+    for links in ([SPOTIFY, APPLE], [APPLE, ENTRY], [SPOTIFY, DEEZER], [SPOTIFY, OTHER_SPOTIFY]):
+        with pytest.raises(LinkError, match=r"nothing shows that .* belong to the same artist.*--same-artist"):
+            r.resolve(links)
+    assert titles(r.resolve([SPOTIFY])) == [f"Old {i}" for i in range(6)]
+    assert r.resolve([APPLE]).entry is None
 
 
-def test_recordings_in_common_tie_an_apple_page_to_the_artist(internet):
+def test_a_person_can_say_that_they_do(internet):
+    internet.artist(MB, "Some Name", (SPOTIFY,))
+    internet.album("111", "Some Name", ["One"])
+    artist = r.resolve([SPOTIFY, APPLE, DEEZER], same_artist=True)
+    assert artist.ids == {"spotify": "0TestArtist00000000001", "apple": "111", "deezer": "5", "musicbrainz": MB}
+    (tie,) = [tie for tie in artist.ties if tie.lasting]
+    assert tie == (r.PERSON, [parse(SPOTIFY), parse(APPLE), parse(DEEZER)])
+    for link in (SPOTIFY, APPLE, DEEZER):
+        assert r.resolve([link], known=[tie]).ids == artist.ids, "and it counts later as well"
+    assert len(r.resolve([SPOTIFY, APPLE, DEEZER], known=[tie], same_artist=True).ties) == len(artist.ties)
+
+
+def test_a_page_that_a_person_added_leads_to_the_entry(internet):
+    """Under another name than the one on Apple Music, as if its own link had been given."""
+    internet.artist(MB, "Some Name and the Others", (DEEZER,))
+    internet.album("111", "Some Name", ["One"])
+    artist = r.resolve([APPLE], known=[r.Tie(r.PERSON, [parse(DEEZER), parse(APPLE)])])
+    assert artist.ids == {"deezer": "5", "apple": "111", "musicbrainz": MB}
+
+
+def test_what_a_person_said_ends_where_musicbrainz_knows_better(internet):
+    internet.artist(MB, "Some Name", (SPOTIFY,))
+    internet.artist(OTHER_MB, "Other Name", (APPLE,))
+    internet.album("111", "Other Name", ["Theirs"])
+    artist = r.resolve([SPOTIFY], known=[r.Tie(r.PERSON, [parse(SPOTIFY), parse(APPLE)])])
+    assert artist.ids == {"spotify": "0TestArtist00000000001", "musicbrainz": MB} and not artist.recordings
+    assert artist.notes == [f"{APPLE} was not used, because MusicBrainz has it as a page of Other Name {OTHER_ENTRY}"]
+    assert not artist.others
+
+
+def test_recordings_in_common_tie_two_pages(internet):
     internet.artist(MB, "Some Name", (SPOTIFY,))
     internet.recordings[MB] = [{"title": f"New {i}", "first-release-date": "2024", "length": 181_000} for i in range(3)]
     internet.album("111", "Some Name", [f"New {i}" for i in range(9)])
+    internet.album("222", "Some Name", [f"New {i}" for i in range(5, 9)])
     artist = r.resolve([SPOTIFY, APPLE])
     assert artist.ids["apple"] == "111" and len(artist.recordings) == 9
-    assert artist.links == [SPOTIFY, APPLE] and not artist.notes
+    assert pages(r.resolve([APPLE, OTHER_APPLE, ENTRY])) == {APPLE: "given", OTHER_APPLE: "given", ENTRY: "given", SPOTIFY: "MusicBrainz"}
 
     internet.recordings[MB][0]["length"] = 240_000  # the same title, but another recording
-    assert "apple" not in r.resolve([SPOTIFY, APPLE]).ids
-
-
-def test_without_any_tie_the_apple_page_is_the_one_investigated(internet):
-    internet.album("111", "Some Name", ["One"])
-    youtube = "https://www.youtube.com/@some.name"
-    artist = r.resolve([youtube, SPOTIFY, APPLE])
-    assert (artist.ids, artist.links, titles(artist)) == ({"apple": "111"}, [APPLE], ["One"])
-    assert len(artist.notes) == 2
-    assert r.resolve([youtube, SPOTIFY]).ids == {"spotify": "0TestArtist00000000001"}, "a channel can be a label's"
-
-
-def test_loved_music_can_tie_a_spotify_page_to_the_artist(internet):
-    internet.album("111", "Some Name", ["One", "Two"])
-    track = {"title": "ONE", "isrc": "USS1Z2400001", "releaseDate": "2025"}
-    entry = {"name": "Some Name", "spotify": {"artistId": "0TestArtist00000000001"}, "verifiedAt": "2026-10-01T08:00:00Z", "tracks": [track]}
-    internet.loved_music = [entry]
-    artist = r.resolve([SPOTIFY, APPLE])
-    assert artist.ids == {"apple": "111", "spotify": "0TestArtist00000000001"} and artist.links == [SPOTIFY, APPLE]
-    assert [x.source for x in artist.listings] == ["loved.music"]
-    for change in ({"name": "Other Name"}, {"tracks": [{**track, "title": "Three"}]}):
-        internet.loved_music = [{**entry, **change}]
-        artist = r.resolve([SPOTIFY, APPLE])
-        assert artist.ids == {"apple": "111"} and not artist.listings
-
-
-def test_links_from_a_record_are_trusted(internet):
-    """A person who has compared the pages can add a link there."""
-    internet.album("111", "Some Name", ["One"])
-    artist = r.resolve([SPOTIFY], known=[APPLE, SPOTIFY])
-    assert artist.ids == {"apple": "111", "spotify": "0TestArtist00000000001"}
-    assert not artist.notes
+    with pytest.raises(LinkError, match="nothing shows"):
+        r.resolve([SPOTIFY, APPLE])
 
 
 @pytest.mark.parametrize(
-    ("ids", "same"),
+    ("track", "name", "tied"),
     [
-        ({"spotify": "S1"}, True),
-        ({"spotify": "S1", "apple": "999"}, True),  # one of the two has a wrong Apple page
-        ({"apple": "111"}, True),
-        ({"apple": "111", "youtube": "UC-a-channel"}, True),  # the ID and the handle of a channel cannot be compared
-        ({"apple": "111", "spotify": "S2"}, False),  # two artists on one Apple page
-        ({"youtube": "@label", "spotify": "S2"}, False),
-        ({"youtube": "@Label"}, True),  # capitals make no difference in a handle
-        ({"apple": "999"}, False),
-        ({"deezer": "5"}, False),
-        ({}, False),
+        ({"releaseDate": "2024-05-17"}, "Some Name", True),
+        ({"isrc": "USS1Z2400001"}, "Some Name", True),
+        ({"isrc": "USS1Z2400001"}, "Some Name Band", True),
+        ({"releaseDate": "2024-05-17"}, "Other Name", False),
+        ({"releaseDate": "2024-05-18"}, "Some Name", False),
+        ({"releaseDate": "2024"}, "Some Name", False),  # many songs have the same title
+        ({"title": "Three", "releaseDate": "2024-05-17"}, "Some Name", False),
+        ({}, "Some Name", False),
     ],
 )
-def test_what_belongs_to_an_artist(ids, same):
-    artist = r.Artist()
-    for page in (r.Page("spotify", "S1"), r.Page("apple", "111"), r.Page("youtube", "@label")):
-        artist.add(page)
-    assert artist.matches(ids) == same
+def test_loved_music_can_tie_a_spotify_page_to_the_artist(internet, track, name, tied):
+    internet.album("111", "Some Name", ["One", "Two"])
+    internet.artist(MB, "Some Name Band", (APPLE,))
+    internet.recordings[MB] = [{"title": "One", "first-release-date": "2024", "length": 180_000, "isrcs": ["USS1Z2400001"]}]
+    entry = {"name": name, "spotify": {"artistId": "0TestArtist00000000001"}, "verifiedAt": "2026-10-01T08:00:00Z"}
+    internet.loved_music = [{**entry, "tracks": [{"title": "ONE", "isrc": None, **track}]}]
+    if tied:
+        artist = r.resolve([SPOTIFY, APPLE])
+        assert artist.ids == {"spotify": "0TestArtist00000000001", "apple": "111", "musicbrainz": MB}
+        assert [x.source for x in artist.listings] == ["loved.music"]
+    else:
+        with pytest.raises(LinkError, match="nothing shows"):
+            r.resolve([SPOTIFY, APPLE])
 
 
 def test_an_entry_that_mentions_ai_gets_a_note(internet):
@@ -397,11 +331,124 @@ def test_a_source_that_does_not_answer_is_named(internet):
     assert list(artist.unavailable) == ["MusicBrainz"]
     assert titles(artist) == ["One"]
     assert not artist.notes, "nobody can say yet whether the links belong together"
+    assert sum("musicbrainz" in address for address in internet.asked) == 1, "asked once, because every try takes a minute"
 
 
 def test_a_name_gives_candidates(internet):
     internet.album("111", "Some Name", [])
     assert r.candidates("some name") == [{"name": "Some Name", "genre": "", "link": "https://music.apple.com/us/artist/111"}]
+
+
+# ---------- what a record adds ----------
+
+
+def an_artist(*recordings: Recording) -> r.Artist:
+    return r.Artist([parse(APPLE)], recordings=list(recordings))
+
+
+def test_what_is_no_longer_in_the_lists_is_remembered():
+    apple = parse(APPLE)
+    artist = an_artist(rec("Still There", pages=[apple]))
+    artist.remember([rec("Still There", pages=[apple], copies=["evidence"]), rec("Taken Down", "2025-01-01", pages=[apple])])
+    assert [(x.title, x.absent, x.copies) for x in artist.recordings] == [("Still There", False, ["evidence"]), ("Taken Down", True, [])]
+    assert not artist.notes
+
+
+def test_a_record_does_not_bring_back_somebody_elses_page():
+    """Apple page 222 was taken for this artist's until MusicBrainz was corrected."""
+    apple, other = parse(APPLE), parse(OTHER_APPLE)
+    theirs = [rec("Theirs", pages=[other]), rec("Theirs and Checked", pages=[other], copies=["evidence"])]
+    artist = an_artist(rec("Mine", pages=[apple]))
+    artist.remember([rec("Ours", pages=[apple, other]), *theirs])
+    assert [(x.title, x.pages) for x in artist.recordings] == [("Mine", [apple]), ("Ours", [apple])]
+    assert artist.notes == [f"Taken out of the record: 2 from {OTHER_APPLE}, which nothing ties to this artist any more. Checked before: Theirs and Checked"]
+
+    artist = an_artist(rec("Mine", pages=[apple]))
+    artist.unavailable = {"MusicBrainz": "timed out"}
+    artist.remember(theirs)
+    assert len(artist.recordings) == 3 and not artist.notes, "nobody can say yet whose page that is"
+
+
+def test_evidence_moves_with_the_song_to_a_new_page():
+    """Apple gives an artist another ID, and MusicBrainz follows."""
+    artist = an_artist(rec("Same Song", pages=[parse(APPLE)]))
+    artist.remember([rec("Same Song", pages=[parse(OTHER_APPLE)], copies=["evidence"])])
+    assert [(x.pages, x.copies) for x in artist.recordings] == [([parse(APPLE)], ["evidence"])] and not artist.notes
+
+
+def test_the_earliest_date_ever_seen_counts():
+    """A performer's old songs are released again as new ones. Or an act gives new songs an old date for a while."""
+    apple = parse(APPLE)
+    artist = an_artist(rec("Released Again", "2024-05-17", pages=[apple]), rec("New", "2025-05-17", pages=[apple]))
+    artist.remember([rec("Released Again", "2015-01-01", pages=[apple]), rec("New", "2025-01-01", pages=[apple])])
+    assert [(x.title, x.released) for x in artist.recordings] == [("Released Again", "2015-01-01"), ("New", "2025-01-01")]
+    assert artist.notes == ["Dated before 2023 in the record, but not on the pages now: Released Again. Find out which is right"]
+
+
+# ---------- the sample ----------
+
+
+def checked(marked: bool | None):
+    return type("Copy", (), {"generated": marked})()
+
+
+def sampled(*recordings: Recording) -> list[str]:
+    """The titles to look for, in order."""
+    return [versions[0].title for versions in r.Artist(recordings=list(recordings)).sample()]
+
+
+def test_the_sample_is_the_same_for_everyone():
+    new, old = [rec(f"New {i}") for i in range(40)], [rec(f"Old {i}", "2015-01-01") for i in range(40)]
+    chosen = sampled(*new, *old)
+    assert len(chosen) == r.SAMPLE and all(title.startswith("New") for title in chosen)
+    assert chosen == sampled(*old, *reversed(new))
+    assert chosen != sorted(chosen) and len({title[-1] for title in chosen}) > 5, "a random choice"
+
+
+def test_a_new_version_moves_no_song_in_the_sample():
+    new = [rec(f"New {i}") for i in range(40)]
+    again = [rec(f"New {i}{version}", "2025-01-01") for i in range(0, 40, 3) for version in (" (Slowed)", " (Radio Edit)", " - Live")]
+    assert sampled(*new) == sampled(*again, *new), "and the first release is the one to look for"
+
+
+def test_a_new_version_of_an_old_song_is_not_in_the_sample():
+    """A remaster can go through tools that leave a generator's traces, and says nothing about the new songs."""
+    assert sampled(rec("Song", "2004-01-01"), rec("Song (2024 Remaster)"), rec("New")) == ["New"]
+
+
+def test_only_songs_that_somebody_can_get_hold_of_are_in_the_sample():
+    gone, was_checked = rec("Gone", absent=True), rec("Gone but Checked", absent=True, copies=[checked(False)])
+    unreadable = rec("Gone and Unreadable", absent=True, copies=[checked(None)])
+    short, unknown = rec("Interlude", seconds=14.0), rec("Without a Length", seconds=None)
+    assert set(sampled(gone, was_checked, unreadable, short, unknown)) == {"Gone but Checked", "Without a Length"}
+    assert sampled(rec("Song", seconds=10), rec("Song (Extended)")) == ["Song (Extended)"]
+
+
+def test_songs_that_are_easy_to_find_come_first():
+    """MusicBrainz knows songs that no platform has."""
+    without = [rec(f"New {i}") for i in range(20)]
+    linked = [rec(f"Other {i}", link="https://music.apple.com/us/song/1") for i in range(5)]
+    assert {title.split()[0] for title in sampled(*without, *linked)[:5]} == {"Other"}
+    assert sampled(rec("Song", "2024-01-01"), rec("Song (Live)", "2024-06-01", link="https://music.apple.com/us/song/1")) == ["Song (Live)"]
+
+
+def test_a_song_that_is_taken_down_keeps_its_place():
+    """Or whoever takes down the marked ones would need new songs checked."""
+    linked = [rec(f"New {i}", link="https://music.apple.com/us/song/1") for i in range(30)]
+    before = sampled(*linked)
+    for x in linked:
+        if x.title in before[:3]:
+            x.absent, x.copies = True, [checked(True)]
+    assert sampled(*linked) == before
+
+    slowed = rec(f"{before[0]} (Slowed)")  # another version is left, and nobody knows where
+    assert sampled(*linked, slowed) == [slowed.title, *before[1:]]
+
+
+def test_the_sample_is_by_song(internet):
+    versions = [rec(f"New {i}{version}") for i in range(4) for version in ("", " (Slowed)", " (Radio Edit)")]
+    found = r.Artist(recordings=versions).sample()
+    assert sorted(song(x[0].title) for x in found) == ["new0", "new1", "new2", "new3"] and all(len(x) == 3 for x in found)
 
 
 # ---------- HTTP ----------

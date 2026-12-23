@@ -62,12 +62,13 @@ class Internet:
         for link in links:
             self.pages.setdefault(link, []).append(mbid)
 
-    def album(self, apple: str, name: str, titles: list[str], released: str = "2024-05-17", seconds: float = 180) -> None:
-        """Songs on an Apple page."""
+    def album(self, apple: str, name: str, titles: list[str], released: str = "2024-05-17", seconds: float = 180, only_in: str = "") -> None:
+        """Songs on an Apple page, in every store or in one."""
         known = self.songs.setdefault(apple, (name, []))[1]
         for title in titles:
             song = {"wrapperType": "track", "artistId": int(apple), "trackName": title, "releaseDate": f"{released}T12:00:00Z"}
-            known.append({**song, "trackTimeMillis": int(seconds * 1000), "trackViewUrl": f"https://music.apple.com/us/song/{len(known) + 1}"})
+            link = f"https://music.apple.com/{only_in or 'us'}/song/{len(known) + 1}"
+            known.append({**song, "trackTimeMillis": int(seconds * 1000), "trackViewUrl": link, "only in": only_in})
 
     def answer(self, request: requests.PreparedRequest) -> tuple[int, dict, str]:
         url = urlsplit(request.url or "")
@@ -78,6 +79,7 @@ class Internet:
         status, found = 200, None
         if url.path == "/lookup":
             name, songs = self.songs.get(query["id"][0], ("", []))
+            songs = [song for song in songs if song["only in"] in ("", query["country"][0])]
             page = [{"wrapperType": "artist", "artistId": int(query["id"][0]), "artistName": name}] if name else []
             found = {"results": page + songs[: int(query["limit"][0])]}
         elif url.path == "/search":
@@ -90,7 +92,8 @@ class Internet:
             rows = [{"resource": quote(a, safe=":/@"), "relations": [{"artist": self.entries[m]} for m in self.pages[a]]} for a in known]
             found = {"urls": rows} if len(query["resource"]) > 1 else (rows or [None])[0]
         elif url.path == "/ws/2/recording":
-            known = self.recordings.get(query["artist"][0], [])
+            who = query["artist"][0]
+            known = [{"artist-credit": [{"artist": {"id": who}}], **row} for row in self.recordings.get(who, [])]
             found = {"recording-count": len(known), "recordings": known[: int(query["limit"][0])]}
         elif url.path.startswith("/ws/2/artist/"):
             found = self.entries.get(url.path.rsplit("/", 1)[1])

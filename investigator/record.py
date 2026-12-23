@@ -1,6 +1,6 @@
 """Evidence from audio files, and one JSON file per artist that keeps it.
 
-The record holds what a verdict rests on: the links, the listings, every recording that was seen on
+The record holds what a verdict rests on: the pages, the listings, every recording that was seen on
 the artist's pages, and for each copy that was checked the score, the generator's label if it had one,
 and the measurement behind the score. With the measurement a recording can be judged again after the
 model is retrained. The audio is not kept.
@@ -15,19 +15,27 @@ import zlib
 from dataclasses import asdict, dataclass, replace
 from functools import cached_property
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any
 
 import numpy as np
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    BeforeValidator,
+    FiniteFloat,
+    ValidationError,
+    model_validator,
+)
 
-from . import audio, credentials, resolve
-from .resolve import Artist, LinkError, Recording, songs
-from .rule import Decision, Finding
+from . import audio, credentials
+from .pages import LinkError, Page, parse
+from .recordings import Recording, find, known_date, song, songs
+from .resolve import Artist, Tie
+from .rule import Answer, Decision, Finding
 
-KEYS = ("spotify", "apple", "musicbrainz", "youtube", "deezer")  # the first ID known names the file
 
-
-class Damaged(Exception):
-    """A record that cannot be read."""
+class Unusable(Exception):
+    """A record or a folder that cannot be read."""
 
 
 # ---------- evidence ----------
@@ -59,9 +67,9 @@ class Evidence:
         return self.result.found if self.result else None
 
     @property
-    def strength(self) -> int:
-        """For comparing copies: could not be checked, shows nothing, shows a generator's mark."""
-        return (None, False, True).index(self.generated)
+    def strength(self) -> tuple[int, bool]:
+        """For comparing copies: could not be checked, shows nothing, shows a generator's mark. A label outlasts a model."""
+        return (None, False, True).index(self.generated), bool(self.label and self.label.settles)
 
     def summary(self) -> str:
         said = [self.result.summary() if self.result else f"could not be checked: {self.error}"]
@@ -72,6 +80,7 @@ class Evidence:
 
 def examine(path: Path, today: str) -> Evidence:
     """Read one file: tags, signed label, fingerprint."""
+    path = path.absolute()  # or "2:27.mp3" would look like an address
     name = credentials.one_line(path.stem)
     try:
         with path.open("rb") as f:
@@ -89,46 +98,50 @@ def examine(path: Path, today: str) -> Evidence:
 def attach(recordings: list[Recording], e: Evidence) -> bool:
     """Adds the evidence to the recording that the file is a copy of. Returns whether there is one.
 
-    A file that was checked before stays with its recording, whatever it is called now. What it showed
+    A file that was checked before stays with its recording if its name says nothing else. What it showed
     then stays as well if it shows less now, as when the certificate behind its label has expired.
     """
+    recording = find(recordings, e.title, e.seconds, e.isrc)
     for r in recordings:
-        for i, known in enumerate(r.copies):
-            if known.sha256 == e.sha256:
-                r.copies[i] = max(e, known, key=lambda copy: copy.strength)
-                return True
-    recording = resolve.find(recordings, e.title, e.seconds, e.isrc)
+        for known in [copy for copy in r.copies if copy.sha256 == e.sha256]:
+            r.copies.remove(known)
+            recording = recording or r
+            e = max(e, known, key=lambda copy: copy.strength)
     if recording:
         recording.copies.append(e)
     return recording is not None
 
 
-def finding(recording: Recording, sampled: bool) -> Finding:
+def finding(recording: Recording) -> Finding:
     """What the copies of a recording show. The one that shows most counts."""
     best = max(recording.copies, key=lambda copy: copy.strength)
     look_at = []
-    if best.generated and recording.older:
-        look_at.append(f"a generator's mark, though dated {recording.released}. The date or the check is wrong")
     if best.generated and any(copy.generated is False for copy in recording.copies):
         look_at.append("one copy has a generator's mark and another has none. Compare them with what is published")
     if not best.generated:
         look_at += [replace(c, label=c.label and c.label.for_the_record()).summary() for c in recording.copies if c.tag or (c.label and c.label.says)]
-    return Finding(recording, best.generated, best.summary(), sampled, "; ".join(look_at) or None)
+    return Finding(recording, best.generated, best.summary(), "; ".join(look_at) or None)
 
 
-# ---------- the record ----------
+# ---------- writing a record ----------
 
 
 def build(artist: Artist, decision: Decision, today: str) -> dict[str, Any]:
     by_song = songs(artist.recordings)
-    sample = artist.sample()
+    place = {song(versions[0].title): number for number, versions in enumerate(artist.sample(), 1)}
+    pages = artist.pages
     return {
         "artist": artist.name,
         "verdict": decision.verdict.value,
         "because": decision.verdict.because,
         "investigated": today,
-        "links": artist.links,
         "ids": artist.ids,
+        "pages": {page.link: because for page, because in pages.items()},
+        "ties": [
+            {"because": tie.because, "pages": [page.link for page in tie.pages]}
+            for tie in artist.ties
+            if tie.lasting and any(page in pages for page in tie.pages)
+        ],
         "answers": {name: getattr(decision, name)._asdict() for name in ("generated", "disclosed", "page", "performer")},
         "for_a_person": decision.for_a_person,
         "listings": [asdict(x) for x in artist.listings],
@@ -140,19 +153,21 @@ def build(artist: Artist, decision: Decision, today: str) -> dict[str, Any]:
             "missing": artist.missing,
         },
         "audio_model": audio.model_version(),
-        "recordings": [_row(r, r in sample) for r in artist.recordings],
+        "recordings": [_row(r, place.get(song(r.title))) for r in artist.recordings],
     }
 
 
-def _row(r: Recording, sampled: bool) -> dict[str, Any]:
+def _row(r: Recording, sample: int | None) -> dict[str, Any]:
     return {
         "title": r.title,
         "released": r.released,
+        "date_disputed": r.date_disputed,
         "seconds": r.seconds,
         "isrcs": r.isrcs,
         "link": r.link,
-        "pages": r.pages,
-        "sampled": sampled,
+        "pages": [page.link for page in r.pages],
+        "absent": r.absent,  # from the lists that were read this time
+        "sample": sample,  # the song's place in it
         "copies": [_copy(e) for e in r.copies if e.generated is not None],
     }
 
@@ -175,54 +190,10 @@ def _copy(e: Evidence) -> dict[str, Any]:
     }
 
 
-def _recording(row: dict[str, Any]) -> Recording:
-    known = {name: row[name] for name in ("title", "released", "seconds", "isrcs", "link", "pages")}
-    return Recording(**known, copies=[_evidence(row["title"], copy) for copy in row["copies"]])
-
-
-def _evidence(title: str, copy: dict[str, Any]) -> Evidence:
-    measured = None
-    if stored := copy["measurement"]:
-        rows = np.frombuffer(zlib.decompress(base64.b64decode(stored["rows"])), np.int8).reshape(-1, audio.WIDTH)
-        measured = audio.Measurement(rows, stored["speeds"], copy["seconds"])
-    label = credentials.Label(**copy["label"]) if copy["label"] else None
-    return Evidence(title, copy["seconds"], sha256=copy["sha256"], checked=copy["checked"], measured=measured, label=label, tag=copy["tag"])
-
-
-def new_path(folder: Path, ids: dict[str, str]) -> Path:
-    platform = next(key for key in KEYS if key in ids)
-    return folder / f"{platform}-{ids[platform]}.json"
-
-
-def find(folder: Path, artist: Artist) -> Path | None:
-    """The artist's record in this folder. Files with other names than a record's are passed over."""
-    own = new_path(folder, artist.ids)
-    if own.exists():
-        return own
-    found = [path for path in sorted(folder.glob("*-*.json")) if path.name.split("-")[0] in KEYS and artist.matches(_load(path)["ids"])]
-    if len(found) > 1:
-        names = " and ".join(path.name for path in found)
-        raise LinkError(f"{names} have a page in common with this artist. Add a link that tells them apart, or keep only one if they are about the same artist")
-    return found[0] if found else None
-
-
-def _load(path: Path) -> dict[str, Any]:
-    try:
-        record = json.loads(path.read_text(encoding="utf-8"))
-    except ValueError as e:
-        raise Damaged(f"{path} is damaged: {e}") from e
-    if not isinstance(record, dict) or [type(record.get(name)) for name in ("ids", "links", "recordings")] != [dict, list, list]:
-        raise Damaged(f"{path} is not a record")
-    return record
-
-
-def read(path: Path) -> tuple[list[str], list[Recording]]:
-    """The links in a record, and the recordings with the evidence from their copies."""
-    record = _load(path)
-    try:
-        return record["links"], [_recording(row) for row in record["recordings"]]
-    except (KeyError, TypeError, ValueError, zlib.error) as e:
-        raise Damaged(f"{path} is damaged: {e!r}") from e
+def new_path(folder: Path, artist: Artist) -> Path:
+    """The file name for a new record: the artist's first page."""
+    page = min(artist.pages)
+    return folder / f"{str(page).replace(' ', '-', 1)}.json"
 
 
 def text(record: dict[str, Any]) -> str:
@@ -236,7 +207,152 @@ def text(record: dict[str, Any]) -> str:
 
 def write(path: Path, record: dict[str, Any]) -> None:
     """Replaces the file in one step, so that a failure leaves the earlier record as it was."""
-    path.parent.mkdir(parents=True, exist_ok=True)
     unfinished = path.with_suffix(".new")
     unfinished.write_text(text(record), encoding="utf-8")
     unfinished.replace(path)
+
+
+# ---------- reading records: what a later run takes from them ----------
+
+
+def _page(link: Any) -> Page:
+    if not isinstance(link, str):
+        raise ValueError(f"{link!r} is not a link")
+    return parse(link)
+
+
+def _date(text: str) -> str:
+    if known_date(text) != text:
+        raise ValueError(f"{text!r} is not a date")
+    return text
+
+
+def _rows(text: Any) -> np.ndarray:
+    try:
+        return np.frombuffer(zlib.decompress(base64.b64decode(text)), np.int8).reshape(-1, audio.WIDTH)
+    except (TypeError, zlib.error) as e:
+        raise ValueError(str(e)) from e
+
+
+_Link = Annotated[Page, BeforeValidator(_page)]
+
+
+class _Tie(BaseModel):
+    because: str
+    pages: list[_Link]
+
+
+class _Measurement(BaseModel):
+    speeds: list[FiniteFloat]
+    rows: Annotated[Any, BeforeValidator(_rows)]
+
+    @model_validator(mode="after")
+    def _match(self) -> _Measurement:
+        if not self.speeds or len(self.speeds) != len(self.rows):
+            raise ValueError("there has to be a row for every speed")
+        return self
+
+
+class _Copy(BaseModel):
+    label: credentials.Label | None
+    tag: str | None
+    checked: str
+    sha256: str
+    seconds: FiniteFloat | None
+    measurement: _Measurement | None
+
+
+class _Recording(BaseModel):
+    title: str
+    released: Annotated[str, AfterValidator(_date)] | None
+    seconds: FiniteFloat | None
+    isrcs: list[str]
+    link: str | None
+    pages: list[_Link]
+    copies: list[_Copy]
+
+
+class _Pages(BaseModel):
+    pages: dict[_Link, str]
+    ties: list[_Tie]
+
+
+class _Record(_Pages):
+    artist: str | None
+    verdict: str
+    because: str
+    investigated: str
+    recordings: list[_Recording]
+
+
+@dataclass
+class Known:
+    """What every run reads of all records, to find the artist's."""
+
+    page: Page  # the one that names the file
+    pages: list[Page]
+    ties: list[Tie]
+
+
+@dataclass
+class Earlier:
+    name: str | None
+    verdict: Answer
+    day: str
+    recordings: list[Recording]
+
+
+def _read[T: BaseModel](kind: type[T], path: Path) -> T:
+    try:
+        return kind.model_validate_json(path.read_bytes())
+    except OSError as e:
+        raise Unusable(f"{path} cannot be read: {e.strerror}") from e
+    except ValidationError as e:
+        first = e.errors()[0]
+        raise Unusable(f"{path} is damaged: {'.'.join(map(str, first['loc']))} {first['msg'].removeprefix('Value error, ')}") from e
+
+
+def load(folder: Path) -> dict[Path, Known]:
+    """The records in a folder, which is made if need be. Files with other names than a record's are passed over."""
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+    except OSError as e:
+        raise Unusable(f"{folder} cannot be used: {e.strerror}") from e
+    found = {}
+    for path in sorted(folder.glob("*-*.json")):
+        platform, _, value = path.stem.partition("-")
+        try:
+            page = parse(Page(platform, value).link)
+        except (KeyError, LinkError):
+            continue
+        record = _read(_Pages, path)
+        found[path] = Known(page, list(record.pages), [Tie(tie.because, tie.pages) for tie in record.ties])
+    return found
+
+
+def find_record(records: dict[Path, Known], artist: Artist) -> Path | None:
+    """The artist's record: the page that names it is theirs, or else its MusicBrainz entry and no other Spotify page."""
+    pages = artist.pages
+
+    def is_theirs(known: Known) -> bool:
+        spotify = [page for page in known.pages if page.platform == "spotify"]
+        entry = any(page in pages for page in known.pages if page.platform == "musicbrainz")
+        return known.page in pages or (entry and (not spotify or any(page in pages for page in spotify)))
+
+    found = [path for path, known in records.items() if is_theirs(known)]
+    if len(found) > 1:
+        names = " and ".join(path.name for path in found)
+        raise LinkError(f"{names} are about the same artist now. Keep one of them, with what you need from the other")
+    return found[0] if found else None
+
+
+def read(path: Path) -> Earlier:
+    record = _read(_Record, path)
+    recordings = [Recording(r.title, r.released, r.seconds, r.isrcs, r.link, r.pages, copies=[_evidence(r.title, copy) for copy in r.copies]) for r in record.recordings]
+    return Earlier(record.artist, Answer(record.verdict, record.because), record.investigated, recordings)
+
+
+def _evidence(title: str, copy: _Copy) -> Evidence:
+    stored = copy.measurement
+    measured = audio.Measurement(stored.rows, stored.speeds, copy.seconds or 0.0) if stored else None
+    return Evidence(title, copy.seconds, sha256=copy.sha256, checked=copy.checked, measured=measured, label=copy.label, tag=copy.tag)

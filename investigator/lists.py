@@ -14,18 +14,21 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Collection
 from dataclasses import dataclass, field
 from functools import cache
 from pathlib import Path
 from typing import Any
 
 from . import web
+from .pages import Page
 
 SOUL_OVER_AI = Path(__file__).parents[1] / "analysis/soul-over-ai/dist/artists.json"
 LOVED_MUSIC = "https://huggingface.co/datasets/VernonLovedMusic/loved-music-ai-artists/resolve/main/ai-artists.json"
 
-# What Soul Over AI's words mean: "fully AI-generated", "yes without context", "uses AI for parts of their process"
-DISCLOSED = {"full": "yes", "confirmed": "yes", "partial": "partly"}
+# What Soul Over AI's words mean: "fully AI-generated", "yes without context", "uses AI for parts of their process".
+# A quarter of the quotes behind "confirmed" speak only of help with the lyrics, the voice or the cover
+DISCLOSED = {"full": "yes", "confirmed": "partly", "partial": "partly"}
 
 QUOTE = re.compile(r'["“«](.+?)["”»]', re.DOTALL)
 # The words of somebody who says that AI was used. "Virtual artist" or "modern tools" could mean anything.
@@ -43,9 +46,13 @@ class Listing:
     since: str  # when the artist was listed
     disclosed: str | None = None  # "yes" or "partly", if the list quotes the artist on using AI
     says: str = "no reason given"  # the quote, or the list's reason
-    recordings: list[dict[str, Any]] = field(default_factory=list)  # title and ISRC of those it objects to
+    recordings: list[dict[str, Any]] = field(default_factory=list)  # title, date and ISRC of those it objects to
     name: str = ""  # what the list calls the artist
     ids: dict[str, str] = field(default_factory=dict)  # platform -> ID, as the list has them
+
+    @property
+    def pages(self) -> list[Page]:
+        return [Page(platform, value) for platform, value in self.ids.items()]
 
 
 @cache
@@ -62,10 +69,17 @@ def _entry(row: dict[str, Any]) -> Listing:
     return Listing("Soul Over AI", link, row["dateAdded"][:10], disclosed, says, name=row["name"], ids=ids)
 
 
-def loved_music(spotify: str) -> Listing | None:
-    """The entry with this Spotify ID. Raises requests.RequestException if the list cannot be read."""
-    for artist in web.get(LOVED_MUSIC)["artists"]:
-        if artist["spotify"]["artistId"] == spotify:
-            tracks = [{"title": t["title"], "isrc": t["isrc"]} for t in artist["tracks"]]
-            return Listing("loved.music", "https://loved.music", artist["verifiedAt"][:10], recordings=tracks, name=artist["name"], ids={"spotify": spotify})
-    return None
+def loved_music(spotify: Collection[str]) -> list[Listing]:
+    """The entries with these Spotify IDs. Raises requests.RequestException if the list cannot be read."""
+    return [
+        Listing(
+            "loved.music",
+            "https://loved.music",
+            row["verifiedAt"][:10],
+            recordings=[{"title": t["title"], "released": t.get("releaseDate"), "isrc": t["isrc"]} for t in row["tracks"]],
+            name=row["name"],
+            ids={"spotify": row["spotify"]["artistId"]},
+        )
+        for row in web.get(LOVED_MUSIC)["artists"]
+        if row["spotify"]["artistId"] in spotify
+    ]
