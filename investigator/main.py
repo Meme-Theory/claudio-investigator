@@ -3,7 +3,7 @@
 Subcommands:
   - check               Look for a generator's fingerprint in audio files. Local, no API key.
   - artist              From links and audio files to a verdict on an artist. No API key.
-  - investigate         Phase 2 — full agent investigation, prints verdict JSON.
+  - investigate         What public sources say about an artist that somebody submitted, as JSON.
   - investigate-from-issue   Phase 3 — read ISSUE_BODY env, post comment + PR.
   - reinvestigate-all   Phase 4 — quarterly cron entry point.
 
@@ -17,7 +17,9 @@ import json
 import logging
 import sys
 from dataclasses import asdict
+from datetime import UTC, datetime
 from pathlib import Path
+from typing import Literal
 
 import click
 
@@ -41,8 +43,6 @@ def cli(verbose: bool) -> None:
         level=logging.DEBUG if verbose else logging.INFO,
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
     )
-    if not verbose:  # another try after a busy signal is routine. The last one's failure is reported
-        logging.getLogger("urllib3").setLevel(logging.ERROR)
 
 
 NEEDS_AUDIO = 'is not installed. Run: pip install -e ".[audio]"'
@@ -80,9 +80,17 @@ def check(files: tuple[Path, ...], as_json: bool) -> None:
 @cli.command()
 @click.argument("sources", nargs=-1, required=True, metavar="LINK... [FILE...]")
 @click.option("--same-artist", is_flag=True, help="You have compared the pages behind the links, and they are the same artist's.")
+@click.option(
+    "--says",
+    "statements",
+    multiple=True,
+    type=(click.Choice(["yes", "partly"]), str, str),
+    metavar="yes|partly QUOTE LINK",
+    help="What the artist says about using AI in the music, and where, as you have read it. yes: AI makes the music. partly: it has a part in it, or they leave that open.",
+)
 @click.option("--record", "folder", type=click.Path(file_okay=False, path_type=Path), help="Keep the artist's record in this folder, and build on what is there.")
 @click.option("--json", "as_json", is_flag=True, help="Print the record instead of a summary.")
-def artist(sources: tuple[str, ...], same_artist: bool, folder: Path | None, as_json: bool) -> None:
+def artist(sources: tuple[str, ...], same_artist: bool, statements: tuple[tuple[Literal["yes", "partly"], str, str], ...], folder: Path | None, as_json: bool) -> None:
     """Find out whether an artist's releases are AI-generated.
 
     Give a LINK to the artist's page on Apple Music, Spotify, YouTube, Deezer or MusicBrainz, and
@@ -91,8 +99,9 @@ def artist(sources: tuple[str, ...], same_artist: bool, folder: Path | None, as_
 
     Needs no API key and uploads nothing. Exits with status 1 if a source or a file could not be read.
     """
-    from .pages import LinkError, is_link
+    from .pages import LinkError, address, is_link
     from .resolve import candidates
+    from .statements import Statement
 
     links = [s for s in sources if is_link(s)]
     files = [Path(s) for s in sources if not is_link(s)]
@@ -115,8 +124,12 @@ def artist(sources: tuple[str, ...], same_artist: bool, folder: Path | None, as_
         from . import investigation, record
     except ModuleNotFoundError as e:
         raise click.ClickException(f"{e.name} {NEEDS_AUDIO}") from e
+    if not all(quote.strip() for _, quote, _ in statements):
+        raise click.UsageError("--says needs the artist's own words")
     try:
-        result = investigation.run(links, files, folder, same_artist)
+        today = datetime.now(UTC).date().isoformat()
+        read = [Statement(says, " ".join(quote.split()), address(link), today) for says, quote, link in statements]
+        result = investigation.run(links, files, folder, same_artist, read)
     except LinkError as e:
         raise click.UsageError(str(e)) from e
     except record.Unusable as e:
@@ -124,6 +137,8 @@ def artist(sources: tuple[str, ...], same_artist: bool, folder: Path | None, as_
     click.echo(record.text(result.record) if as_json else result.summary())
     if as_json and result.unmatched:
         click.echo(f"Not counted, because no recording has this title and length: {', '.join(e.title for e in result.unmatched)}", err=True)
+    for unread in (w.line for w in result.words if as_json and w.failed):
+        click.echo(unread, err=True)
     if result.not_saved:
         click.echo(f"Not saved: {result.not_saved}", err=True)
     if not result.complete:
@@ -131,51 +146,20 @@ def artist(sources: tuple[str, ...], same_artist: bool, folder: Path | None, as_
 
 
 @cli.command()
-@click.argument("artist_name")
-@click.option("--spotify-url", default=None)
-@click.option("--youtube-url", default=None)
-@click.option("--apple-url", default=None)
-@click.option("--notes", default=None, help="Submitter notes / hints.")
-@click.option(
-    "--transcript/--no-transcript",
-    default=False,
-    help="Include the full per-turn transcript in the output (verbose).",
-)
-def investigate(
-    artist_name: str,
-    spotify_url: str | None,
-    youtube_url: str | None,
-    apple_url: str | None,
-    notes: str | None,
-    transcript: bool,
-) -> None:
-    """Phase 2 — full investigation. Prints a Verdict JSON to stdout."""
-    from .agent import investigate as run_investigation
+@click.argument("name")
+@click.option("--spotify-url", default="")
+@click.option("--youtube-url", default="")
+@click.option("--apple-url", default="")
+@click.option("--notes", default="", help="Links to artist pages in here count as well.")
+def investigate(name: str, spotify_url: str, youtube_url: str, apple_url: str, notes: str) -> None:
+    """Say what public sources know about an artist, as JSON for a web page.
 
-    hints = {
-        k: v
-        for k, v in {
-            "spotify_url": spotify_url,
-            "youtube_url": youtube_url,
-            "apple_url": apple_url,
-            "submitter_notes": notes,
-        }.items()
-        if v
-    }
-    result = run_investigation(artist_name, hints)
-    payload: dict = {
-        "artist": artist_name,
-        "verdict": result.verdict.model_dump() if result.verdict else None,
-        "terminated_by": result.terminated_by,
-        "budget": result.budget.summary(),
-        "model": result.model,
-        "completed_at": result.completed_at.isoformat(),
-    }
-    if result.error:
-        payload["error"] = result.error
-    if transcript:
-        payload["transcript"] = result.transcript
-    click.echo(json.dumps(payload, indent=2, default=str))
+    For what strangers submit: manual-investigate.yml runs it. Checks no audio, so most new artists come
+    back as "unclear". Use `artist` to check files as well.
+    """
+    from .submission import answer
+
+    click.echo(json.dumps(answer(name, {"Spotify": spotify_url, "YouTube": youtube_url, "Apple Music": apple_url}, notes), indent=2))
 
 
 @cli.command("investigate-from-issue")

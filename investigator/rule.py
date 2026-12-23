@@ -101,6 +101,7 @@ def decide(artist: Artist, findings: list[Finding]) -> Decision:
     past = only_older and not artist.missing
     rate = 0 if older and not only_new else most_in_a_year(newer)
     doubtful = not body_of_work and not documents and (bool(listings) or rate >= PROLIFIC)
+    doubt = f"the artist is on {listed_on}" if listings else f"{_songs(rate)} came out within a year"
 
     # ---------- was the audio generated? ----------
     count = f"a generator's mark in {len(marked)} of {_songs(len(checked))} checked"
@@ -128,17 +129,16 @@ def decide(artist: Artist, findings: list[Finding]) -> Decision:
         which = f"the first {needed} songs of the sample" if len(sample) > needed else _songs(needed)
         generated = Answer("not enough audio", f"{needed - sample[:needed].count(None)} of {which} checked")
     elif doubtful:
-        doubt = f"the artist is on {listed_on}" if listings else f"{_songs(rate)} came out within a year"
         generated = Answer("unclear", f"no known fingerprint in {_songs(len(checked))}, but {doubt}")
     else:
         generated = Answer("none found", f"no known fingerprint in {_songs(len(checked))}")
     several = generated.value in ("most releases", "some releases")
 
     # ---------- is that disclosed? ----------
-    disclosed = next(
-        (Answer(x.disclosed, f"{x.source}: {x.says}") for value in ("yes", "partly") for x in listings if x.disclosed == value),
-        Answer("none found", "no statement by the artist in the sources read"),
-    )
+    said = [Answer(x.says, f'"{x.quote}" on {x.link}') for x in artist.statements]
+    said += [Answer(x.disclosed, f"{x.source}: {x.says}") for x in listings if x.disclosed]
+    nothing = Answer("none found", "no statement by the artist in the sources read")
+    disclosed = max(said, key=lambda answer: answer.value == "yes", default=nothing)
 
     # ---------- whose page is it? ----------
     if artist.others:
@@ -169,8 +169,8 @@ def decide(artist: Artist, findings: list[Finding]) -> Decision:
             if generated.value not in ("none found", "not enough audio") or disclosed.value != "none found":
                 return Answer("unclear", f"a body of work from before {GENERATORS_SINCE}, and signs of generated releases")
             if generated.value == "not enough audio" and (silence or listings):
-                doubt = nothing_known if silence else f"the artist is on {listed_on}"
-                return Answer("unclear", f"a body of work from before {GENERATORS_SINCE}, but {doubt}, and there is not enough audio of newer songs")
+                why = nothing_known if silence else f"the artist is on {listed_on}"
+                return Answer("unclear", f"a body of work from before {GENERATORS_SINCE}, but {why}, and there is not enough audio of newer songs")
             if generated.value == "none found" and documents and not listings:
                 return Answer("human", f"a documented performer with a body of work from before {GENERATORS_SINCE}")
             return Answer("likely_human", f"a body of work from before {GENERATORS_SINCE}")
@@ -188,7 +188,7 @@ def decide(artist: Artist, findings: list[Finding]) -> Decision:
             return Answer("unclear", f"{generated.because}, but the artist is on {listed_on}")
         if clean:
             return Answer("unclear", "no known fingerprint, which does not prove that a person made the recordings")
-        return Answer("unclear", "nothing settles it")
+        return Answer("unclear", f"nothing settles it, but {doubt}" if doubtful else "nothing settles it")
 
     def _suspicion() -> Answer | None:
         """What speaks for "ai" or "likely_ai"."""
@@ -265,11 +265,11 @@ def most_in_a_year(by_song: Iterable[list[Recording]]) -> int:
 
 def _documents(artist: Artist) -> tuple[list[str], list[str]]:
     """The signs of a performer in MusicBrainz, and their dates. It repeats a member for every instrument and period."""
-    relations = (artist.entry or {}).get("relations", [])
+    relations = artist.entry["relations"] if artist.entry else []
     shows = {r["event"]["id"]: r["event"].get("life-span") or {} for r in relations if r["target-type"] == "event" and r["type"] in PERFORMED}
-    bands = [r for r in relations if r["type"] == "member of band"]
+    bands = [r for r in relations if r["target-type"] == "artist" and r["type"] == "member of band"]
     numbers = {"live shows": len(shows), "band memberships": len({r["artist"]["id"] for r in bands})}
-    days = [known_date(when.get(end)) for when in [*shows.values(), *bands] for end in ("begin", "end")]
+    days = [known_date(day) for when in [*shows.values(), *bands] for day in (when.get("begin"), when.get("end"))]
     return [f"{what} in MusicBrainz ({number})" for what, number in numbers.items() if number], [day for day in days if day]
 
 

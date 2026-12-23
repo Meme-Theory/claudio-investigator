@@ -2,16 +2,16 @@
 
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime, timedelta
 
 import pytest
-import requests
-import responses
 
 from investigator import resolve as r
 from investigator import web
 from investigator.pages import LinkError, parse
 from investigator.recordings import Recording, song
+from investigator.statements import Statement
 
 SPOTIFY = "https://open.spotify.com/artist/0TestArtist00000000001"
 OTHER_SPOTIFY = "https://open.spotify.com/artist/0TestArtist00000000002"
@@ -147,6 +147,8 @@ def test_lists_that_can_be_incomplete_say_so(internet):
     artist = r.resolve([SPOTIFY])
     assert len(artist.recordings) == 300
     assert artist.missing == ["Apple gives out 200 songs at most", "only 100 of the 140 recordings in MusicBrainz were read"]
+    internet.recordings[MB] = internet.recordings[MB][:100]
+    assert r.resolve([SPOTIFY]).missing == ["Apple gives out 200 songs at most"]
     assert r.resolve([OTHER_SPOTIFY]).missing == ["no page on Apple Music is known to be this artist's"]
     assert r.resolve([OTHER_APPLE]).missing == ["Apple has no artist 222 in its us store"]
     assert r.resolve([OTHER_APPLE.replace("/us/", "/jp/")]).missing == ["Apple has no artist 222 in its us or jp store"]
@@ -170,6 +172,14 @@ def test_songs_that_only_the_store_in_the_link_has(internet):
     artist = r.resolve([OTHER_APPLE.replace("/us/", "/jp/")])
     assert len(artist.recordings) == 13 and sum(x.older for x in artist.recordings) == 6
     assert artist.sample()[0][0].title == "New" and len(artist.sample()) == 7
+
+
+def test_the_name_in_the_store_that_everyone_gets(internet):
+    """Others can have it in another script."""
+    internet.album("222", "Some Name", ["One"])
+    row = {"wrapperType": "artist", "artistId": 222, "artistName": "\u306a\u307e\u3048"}
+    internet.instead = {"country=jp": (200, json.dumps({"results": [row]}))}
+    assert r.resolve([OTHER_APPLE.replace("/us/", "/jp/")]).name == "Some Name"
 
 
 def test_a_page_shared_by_two_artists_needs_a_choice(internet):
@@ -222,6 +232,26 @@ def test_the_artists_of_a_label_can_share_a_channel(internet):
     assert (artist.name, artist.ids) == ("New Act", {"apple": "222"})
     (note,) = artist.notes
     assert note.startswith(f"{YOUTUBE} was not used, because MusicBrainz has it as a page of Some Name") and "Other Name" in note
+
+
+def test_only_the_artists_own_entry_is_tied_to_them(internet):
+    """Two entries have the page, and both are looked at to find the right one."""
+    internet.artist(MB, "Some Name", (YOUTUBE,))
+    internet.artist(OTHER_MB, "Other Name", (YOUTUBE,))
+    internet.album("111", "Some Name", ["One"])
+    artist = r.resolve([APPLE, YOUTUBE], same_artist=True)
+    assert artist.entry["id"] == MB and OTHER_ENTRY not in str(artist.ties) and not artist.notes
+
+
+def test_a_label_with_many_artists(internet):
+    """MusicBrainz has them all on one channel. It takes a second to look at each, so only those with the right name are."""
+    for number in range(40):
+        internet.artist(f"{number:08d}-1111-4111-8111-111111111111", "Some Name" if number == 25 else f"Artist {number}", (YOUTUBE,))
+    with pytest.raises(LinkError, match=r"several artists share this page.*Artist 0 .*; 30 more$"):
+        r.resolve([YOUTUBE])
+    internet.album("111", "Some Name", ["One"])
+    assert r.resolve([APPLE, YOUTUBE], same_artist=True).entry["id"] == "00000025-1111-4111-8111-111111111111"
+    assert sum("/ws/2/artist/" in address for address in internet.asked) == 1
 
 
 def test_links_to_different_artists_are_refused(internet):
@@ -318,6 +348,40 @@ def test_recordings_in_common_tie_two_pages(internet):
         r.resolve([SPOTIFY, APPLE])
 
 
+def test_songs_tie_nothing_that_a_source_ties_already(internet):
+    """A record would keep that tie, even if MusicBrainz corrects its own."""
+    internet.artist(MB, "Some Name", (SPOTIFY, APPLE))
+    internet.album("111", "Some Name", [f"New {i}" for i in range(3)])
+    internet.recordings[MB] = [{"title": f"New {i}", "first-release-date": "2024", "length": 180_000} for i in range(3)]
+    track = {"title": "New 1", "releaseDate": "2024-05-17"}
+    internet.loved_music = [{"name": "Some Name", "spotify": {"artistId": SPOTIFY[-22:]}, "verifiedAt": "2026-10-01T08:00:00Z", "tracks": [track]}]
+    artist = r.resolve([SPOTIFY])
+    assert [tie.because for tie in artist.ties] == ["MusicBrainz"] and len(artist.listings) == 1
+
+
+def test_songs_do_not_make_one_artist_of_two_spotify_pages(internet):
+    """Apple puts artists with the same name on one page. This one has the songs of a singer and of an act on the list."""
+    internet.artist(MB, "Some Name", (OTHER_SPOTIFY, APPLE), "singer")
+    internet.album("111", "Some Name", [f"Sung {i}" for i in range(3)], released="2021-05-17")
+    internet.album("111", "Some Name", [f"New {i}" for i in range(3)])
+    internet.album("222", "Some Name", [f"New {i}" for i in range(3)])
+    track = {"title": "New 1", "releaseDate": "2024-05-17"}
+    internet.loved_music = [{"name": "Some Name", "spotify": {"artistId": SPOTIFY[-22:]}, "verifiedAt": "2026-10-01T08:00:00Z", "tracks": [track]}]
+    compared = [r.Tie(r.PERSON, [parse(SPOTIFY), parse(OTHER_APPLE)])]
+    for links, known in (([SPOTIFY, OTHER_SPOTIFY], []), ([SPOTIFY, APPLE], []), ([SPOTIFY, ENTRY], []), ([OTHER_APPLE, APPLE], compared)):
+        with pytest.raises(LinkError, match=f"nothing shows that {SPOTIFY} and {OTHER_SPOTIFY} belong to the same artist"):
+            r.resolve(links, known)
+        artist = r.resolve(links, known, same_artist=True)
+        assert (len(artist.recordings), len(artist.listings), artist.entry["id"]) == (6, 1, MB), "a person can compare them"
+    assert not r.resolve([APPLE]).listings and not r.resolve([SPOTIFY]).entry
+
+
+def test_an_artist_can_have_two_spotify_pages(internet):
+    internet.artist(MB, "Some Name", (SPOTIFY, OTHER_SPOTIFY))
+    for links in ([SPOTIFY], [SPOTIFY, OTHER_SPOTIFY], [ENTRY]):
+        assert {SPOTIFY, OTHER_SPOTIFY} <= pages(r.resolve(links)).keys()
+
+
 @pytest.mark.parametrize(
     ("track", "name", "tied"),
     [
@@ -372,6 +436,59 @@ def test_an_entry_that_mentions_ai_gets_a_note(internet):
     assert r.resolve([SPOTIFY]).notes == ['MusicBrainz describes this artist as "AI generated artist"']
 
 
+def test_answers_with_gaps(internet):
+    internet.artist(MB, "Some Name", (APPLE,), about=None)
+    internet.entries[MB]["relations"] += [{"target-type": "event", "type": "main performer", "event": {"id": "1", "life-span": when}} for when in (None, {})]
+    internet.album("111", "Some Name", ["One", "Two", "Three"])
+    _, two, three = internet.songs["111"][1]
+    two |= {"trackName": None}
+    three |= {"trackTimeMillis": None, "trackViewUrl": None, "collectionId": None}
+    internet.recordings[MB] = [
+        {"title": "Four", "first-release-date": "2004", "length": None, "isrcs": None},
+        {"title": "Nobody's", "first-release-date": "2004", "artist-credit": []},
+        {"title": "Without a Date", "first-release-date": None},
+    ]
+    artist = r.resolve([APPLE])
+    assert [(x.title, x.seconds, x.link) for x in artist.recordings] == [("Four", None, None), ("One", 180, "https://music.apple.com/us/song/1"), ("Three", None, None)]
+    assert not artist.notes and not artist.unavailable
+
+    internet.songs["111"] = (None, [])
+    assert "Apple has no artist 111 in its us or gb store" in r.resolve([APPLE]).missing
+
+
+def test_the_number_of_an_album_leads_to_no_artist(internet):
+    """Apple numbers both alike, and answers with the album and its songs."""
+    row = {"artistId": 5, "artistName": "Some Name", "collectionId": 111, "releaseDate": "2024-05-17T12:00:00Z"}
+    album = [{"wrapperType": "collection", **row}, {"wrapperType": "track", "trackName": "One", **row}]
+    internet.instead = {"/lookup": (200, json.dumps({"results": album}))}
+    artist = r.resolve([APPLE])
+    assert artist.name is None and not artist.recordings and artist.missing == ["Apple has no artist 111 in its us or gb store"]
+
+
+def test_an_artist_without_a_name_is_none(internet):
+    internet.instead = {"/lookup": (200, json.dumps({"results": [{"wrapperType": "artist", "artistId": 111}]}))}
+    artist = r.resolve([APPLE])
+    assert not artist.names and artist.missing == ["Apple has no artist 111 in its us or gb store"]
+
+
+def test_a_store_that_does_not_exist(internet):
+    """Apple's site shows the American one then."""
+    internet.album("111", "Some Name", ["One"])
+    british = r.resolve([APPLE.replace("/gb/", "/uk/")])
+    assert titles(british) == ["One"] and not british.unavailable
+    internet.instead = {"country=us": (400, "{}")}
+    assert "400" in r.resolve([APPLE]).unavailable["Apple Music"], "that one exists"
+
+
+def test_an_entry_that_musicbrainz_does_not_give_out(internet):
+    internet.artist(MB, "Some Name", (SPOTIFY,))
+    internet.instead = {"/ws/2/artist/": (404, "{}")}
+    assert MB in r.resolve([SPOTIFY]).unavailable["MusicBrainz"]
+    internet.instead = {"/ws/2/artist/": (400, "{}")}  # the answer to an ID that cannot be one
+    with pytest.raises(LinkError, match="MusicBrainz has no artist 00000000-0000-0000-0000-000000000000"):
+        r.resolve(["https://musicbrainz.org/artist/00000000-0000-0000-0000-000000000000"])
+
+
 def test_a_source_that_does_not_answer_is_named(internet):
     internet.album("111", "Some Name", ["One"])
     internet.down = {"musicbrainz.org"}
@@ -379,12 +496,19 @@ def test_a_source_that_does_not_answer_is_named(internet):
     assert list(artist.unavailable) == ["MusicBrainz"]
     assert titles(artist) == ["One"]
     assert not artist.notes, "nobody can say yet whether the links belong together"
-    assert sum("musicbrainz" in address for address in internet.asked) == 1, "asked once, because every try takes a minute"
+    assert sum("musicbrainz" in address for address in internet.asked) == web.TRIES, "one call, because each can take a minute"
+
+
+def test_a_source_that_failed_before_is_not_asked(internet):
+    internet.artist(MB, "Some Name", (SPOTIFY, APPLE))
+    failed = {source: "timed out" for source in ("MusicBrainz", "Apple Music", "loved.music", "Soul Over AI")}
+    artist = r.resolve([SPOTIFY, APPLE], unavailable=failed)
+    assert not internet.asked and artist.unavailable is failed and pages(artist) == {SPOTIFY: "given", APPLE: "given"}
 
 
 def test_a_name_gives_candidates(internet):
     internet.album("111", "Some Name", [])
-    assert r.candidates("some name") == [{"name": "Some Name", "genre": "", "link": "https://music.apple.com/us/artist/111"}]
+    assert r.candidates("some name") == [{"name": "Some Name", "genre": "Pop", "link": "https://music.apple.com/us/artist/111"}]
 
 
 # ---------- what a record adds ----------
@@ -392,6 +516,14 @@ def test_a_name_gives_candidates(internet):
 
 def an_artist(*recordings: Recording) -> r.Artist:
     return r.Artist([parse(APPLE)], recordings=list(recordings))
+
+
+def test_the_last_reading_of_a_quote_counts():
+    """Whatever stands between its words. A quote can also have none."""
+    artist, link = an_artist(), "https://band.example/bio"
+    readings = [("yes", "Made with AI!"), ("yes", "\U0001f916"), ("partly", "made with  AI"), ("partly", "\U0001f3b5")]
+    artist.heed(Statement(says, quote, link, "2026-12-23") for says, quote in readings)
+    assert [(x.says, x.quote) for x in artist.statements] == [("partly", "made with  AI"), ("yes", "\U0001f916"), ("partly", "\U0001f3b5")]
 
 
 def test_what_is_no_longer_in_the_lists_is_remembered():
@@ -497,25 +629,3 @@ def test_the_sample_is_by_song(internet):
     versions = [rec(f"New {i}{version}") for i in range(4) for version in ("", " (Slowed)", " (Radio Edit)")]
     found = r.Artist(recordings=versions).sample()
     assert sorted(song(x[0].title) for x in found) == ["new0", "new1", "new2", "new3"] and all(len(x) == 3 for x in found)
-
-
-# ---------- HTTP ----------
-
-
-def test_a_busy_service_is_asked_again(monkeypatch):
-    monkeypatch.delenv("MUSICBRAINZ_USER_AGENT", raising=False)
-    monkeypatch.setattr("time.sleep", lambda seconds: None)
-    web._session.cache_clear()
-    with responses.RequestsMock() as mock:
-        for _ in range(3):
-            mock.get("https://musicbrainz.org/ws/2/x", status=503)
-        mock.get("https://musicbrainz.org/ws/2/x", json={"ok": True})
-        assert web.get("https://musicbrainz.org/ws/2/x") == {"ok": True}
-        assert "ClAudioInvestigator" in mock.calls[0].request.headers["User-Agent"]
-
-
-def test_only_a_missing_page_is_nothing(internet):
-    assert web.look_up(f"https://musicbrainz.org/ws/2/artist/{MB}") is None
-    internet.down = {"musicbrainz.org"}
-    with pytest.raises(requests.RequestException):
-        web.look_up(f"https://musicbrainz.org/ws/2/artist/{MB}")

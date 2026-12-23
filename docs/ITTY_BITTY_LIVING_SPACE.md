@@ -1,6 +1,6 @@
 # 🧞 ITTY BITTY LIVING SPACE
 
-> **Status:** Stashed for the next arms-race round, not for today. Drafted 2026-05-18 by the project owner. Implement when current-generation Suno/Udio output starts beating the existing rubric on the joint distribution and we need to harden against adversarial cleanup.
+> **Status:** Stashed for the next arms-race round, not for today. Drafted 2026-05-18 by the project owner. Implement when current-generation Suno/Udio output starts beating the existing rule (`investigator/rule.py`) on the joint distribution and we need to harden against adversarial cleanup.
 
 Five-fact eval rubric, weighted for current-generation Suno/Udio output. Each fact returns a signal score; weighted sum + threshold yields verdict. Designed so individual facts can flip even when others look clean — AI acts can fake any single signal but struggle to fake the joint distribution.
 

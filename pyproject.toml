@@ -5,12 +5,12 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "claudio-investigator"
 version = "0.0.1"
-description = "Agent-driven public index of AI-generated music artists."
+description = "Public index of AI-generated music artists."
 readme = "README.md"
 requires-python = ">=3.12"
 license = { text = "MIT" }
 authors = [{ name = "ClAudio Investigator" }]
-keywords = ["ai-music", "music-metadata", "claude", "agents"]
+keywords = ["ai-music", "ai-music-detection", "music-metadata"]
 classifiers = [
     "Development Status :: 1 - Planning",
     "Programming Language :: Python :: 3.12",
@@ -37,6 +37,7 @@ dev = [
     "pytest-mock>=3.12",
     "responses>=0.25",
     "httpx2>=2.0",  # the SDK's HTTP layer; tests fake its transport
+    "pyyaml>=6.0.1",  # the tests read a workflow
     "ruff>=0.4",
     "mypy>=1.10",
 ]

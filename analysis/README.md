@@ -1,22 +1,39 @@
 # analysis/
 
-- `audio/` holds the recordings behind the audio check, as measurements. It has its own [README](audio/README.md).
-- Everything else is Phase 0: statistics on the Soul Over AI list, which the metadata agent's markers are based on. The rest of this page is about that.
+- `audio/`: the recordings behind the audio check, as measurements. It has its own [README](audio/README.md).
+- `soul-over-ai/`: a copy of [Soul Over AI](https://github.com/xoundbyte/soul-over-ai), a closed project, at the commit in `COMMIT.txt`. The artist investigation looks artists up in it.
+- `soul-over-ai-quotes.json`: what the quotes in it say about using AI. The investigation uses this too.
+- `eda.py`: statistics on the list. It writes `marker_priors.json`, how often its editors gave each marker, with and without a disclosure, and `calibration_set.json`, a sample of 200 entries in four tiers. `../docs/CALIBRATION_NOTES.md` has the findings.
 
-## Deliverables
+## Reading the quotes
 
-- `soul-over-ai/` — vendored or submoduled clone of the SOA repo. Vendor it if you want a frozen snapshot (SOA is no longer maintained).
-- `eda.py` (or `eda.ipynb`) — reproducible analysis script.
-- `marker_priors.json` — empirical marker weights and co-occurrence matrix in a format the rubric can consume directly. See schema below.
-- `calibration_set.json` — 250-entry stratified labeled set, frozen, used as Phase 2's acceptance bar.
-- Companion writeup: `../docs/CALIBRATION_NOTES.md` lists at least three concrete rubric or taxonomy changes that fall out of the data.
+`soul-over-ai-quotes.json` has the ID of every entry whose notes quote words that name AI, 293 of 1,375, and what the artist says there about how the sound is made:
+
+| Value | Entries | Meaning |
+|---|---|---|
+| `"yes"` | 115 | AI makes the music or the songs. Or they call themselves an AI band, artist or singer, or their music AI music. Suno and Udio make complete songs, so naming one of them as the maker of the music is enough. |
+| `"partly"` | 167 | AI has a part in the sound, or is used for the music without saying how much: only the voice, some of the songs, "AI-assisted", "a blend of human creativity and AI". Also if it is said only of an album, of some songs or videos, or of the label. |
+| `null` | 11 | Nothing about the sound: only lyrics, pictures or videos, or AI in general. Or the words are not the artist's own. |
+
+In doubt it is the weaker one.
+
+A language model read them, twice. The second pass had this guide and not the first one's results. They agreed on 271 of the 293, and where they did not, the weaker value stands. Eleven were lowered afterwards: eight are about an album or some of the songs or videos, one is about the label, and in two the words are mostly somebody else's. If you read a quote differently, change its value in a pull request. `tests/test_lists.py` checks that no quote is without one.
+
+The list's own field, `disclosure`, is a poor guide to this:
+
+| `disclosure` | Entries | With such a quote | `"yes"` | `"partly"` | `null` |
+|---|---|---|---|---|---|
+| confirmed | 215 | 154 | 59 | 89 | 6 |
+| partial | 180 | 89 | 28 | 59 | 2 |
+| full | 21 | 19 | 11 | 7 | 1 |
+| none | 959 | 31 | 17 | 12 | 2 |
 
 ## Strata for `calibration_set.json`
 
-- **Tier 1 (50):** SOA entries with `disclosure ∈ {confirmed, full}` — gold positives, near-zero ambiguity
+- **Tier 1 (50):** SOA entries with `disclosure ∈ {confirmed, full}` — the list says that the artist discloses it
 - **Tier 2 (50):** SOA entries with `disclosure == partial` — likely positives with some uncertainty
 - **Tier 3 (50):** SOA entries with `disclosure == none` AND 3+ markers — strong community signal, unverified
-- **Tier 4 (50):** SOA entries with `disclosure == none` AND 0–1 markers — genuinely ambiguous; where the rubric earns its keep
+- **Tier 4 (50):** SOA entries with `disclosure == none` AND 0–1 markers — genuinely ambiguous
 - **Tier 5 (50):** Human controls — picker's choice from your own listening, must satisfy ALL of:
   - present in MusicBrainz (has an MBID)
   - has Discogs physical release (vinyl, CD, or cassette pressing)
@@ -48,7 +65,7 @@ entry.
   calibration to one sound; pick across rock, hip-hop, electronic, jazz, folk,
   classical, world, etc.
 - Mix eras. Some legacy artists (Aretha Franklin, Joni Mitchell) and some
-  contemporary (Bon Iver, Phoebe Bridgers) — diversity helps catch rubric
+  contemporary (Bon Iver, Phoebe Bridgers) — diversity helps catch
   failures that correlate with age of catalog.
 - Easy bar to clear: anyone with a Wikipedia page, a Bandcamp with vinyl, and
   documented tours will satisfy all four. If you're unsure about an artist,
@@ -83,13 +100,6 @@ tier-5 entries will be appended to `calibration_set.json` automatically.
   }
 }
 ```
-
-## What changes if EDA findings disagree with our priors
-
-- **`SIGNAL_MARKERS` order in `investigator/rubric.py`** — re-sort by empirical lift.
-- **`SUBMIT_VERDICT_TOOL` enum in `rubric.py`** — drop markers that don't earn it; add markers that fall out of SOA's data that we missed.
-- **`docs/SIGNALS.md`** — keep in lock-step with the marker list.
-- **`docs/CALIBRATION_NOTES.md`** — write down what changed and why.
 
 ## Reproducibility
 

@@ -11,6 +11,7 @@ from investigator.lists import Listing
 from investigator.recordings import Recording
 from investigator.resolve import SAMPLE, Artist
 from investigator.rule import Decision, Finding, by_chance, decide, most_in_a_year
+from investigator.statements import Statement
 
 QUOTE = Listing("Soul Over AI", "https://souloverai.com", "2025-11-25", "yes", 'The bio states: "Made with AI."')
 PART = Listing("Soul Over AI", "https://souloverai.com", "2025-11-25", "partly", 'The bio states: "Vocals: AI."')
@@ -188,6 +189,18 @@ def test_the_artists_own_words():
     assert judge(artist, (), ALLEGED, PART, QUOTE).disclosed == ("yes", 'Soul Over AI: The bio states: "Made with AI."')
 
 
+def test_words_that_a_person_has_read():
+    artist = an_artist()
+    part, whole = (Statement(says, "Made with AI", "https://band.example", "2026-12-01") for says in ("partly", "yes"))
+    for statements, listings, value in (([part], [], "partly"), ([part, whole], [PART], "yes"), ([part], [QUOTE], "yes"), ([whole], [], "yes")):
+        assert judge(replace(artist, statements=statements), (), *listings).disclosed.value == value
+    decision = judge(replace(artist, statements=[whole]), (), QUOTE)
+    assert decision.disclosed == ("yes", '"Made with AI" on https://band.example')
+    assert decision.verdict == ("ai", "the artist says so")
+    old_hand = replace(an_artist(older=30, newer=12, shows=5), statements=[whole])
+    assert judge(old_hand, heard(old_hand, "ooo")).verdict.value == "unclear", "a documented performer"
+
+
 def test_being_listed_is_no_proof():
     artist = an_artist()
     assert answers(artist, (), ALLEGED) == ("not enough audio", "likely_ai")
@@ -216,6 +229,7 @@ def test_prolific_new_acts_without_marks_go_to_a_listener():
     """That is how a generator the check does not know gets noticed."""
     prolific = Artist(recordings=[Recording(f"New {i}", f"2025-{1 + i % 12:02d}-{1 + i % 28:02d}", 180) for i in range(20)])
     assert judge(prolific, heard(prolific, "ooo")).generated == ("unclear", "no known fingerprint in 3 songs, but 20 songs came out within a year")
+    assert judge(prolific).verdict == ("unclear", "nothing settles it, but 20 songs came out within a year")
     assert answers(Artist(recordings=prolific.recordings[1:]), heard(prolific, "ooo")) == ("none found", "unclear"), "nineteen are not that many"
     prolific.recordings.append(Recording("Old", "2021-01-01", 180))
     assert answers(prolific, heard(prolific, "ooo")) == ("none found", "unclear")
@@ -454,9 +468,9 @@ def test_a_shared_page_is_named():
 
 
 def test_no_verdict_while_a_source_is_missing():
-    artist = an_artist(unavailable={"Apple": "timed out"})
+    artist = an_artist(unavailable={"Apple Music": "timed out"})
     decision = judge(artist, heard(artist, "xxx"), QUOTE)
-    assert decision.verdict == ("unclear", "Apple could not be read, so a verdict could be wrong")
+    assert decision.verdict == ("unclear", "Apple Music could not be read, so a verdict could be wrong")
     assert decision.generated.value == "most releases", "what was found is still shown"
 
 

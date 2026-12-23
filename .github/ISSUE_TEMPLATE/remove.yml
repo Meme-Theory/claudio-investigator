@@ -7,12 +7,9 @@ body:
     attributes:
       value: |
         Use this template if you believe an existing entry in the index is
-        incorrect, should be removed, or needs re-evaluation. The bot will
-        re-run the investigation with current data and update or remove the
-        entry if signals have shifted enough to demote it below `likely_ai`.
-
-        If the entry is still confidently AI-classified after the re-investigation,
-        and no contradicting evidence is produced, the entry stands.
+        incorrect, should be removed, or needs re-evaluation. The artist is then
+        investigated again from the start, and the entry goes if the result no
+        longer supports it. Requests are handled by hand for now.
   - type: input
     id: name
     attributes:
@@ -42,4 +39,4 @@ body:
     id: evidence
     attributes:
       label: New evidence or context
-      description: Links to interviews, live performances, MusicBrainz/Discogs updates, label info — anything that would shift the rubric's signals.
+      description: Links to the recordings, interviews, live performances, MusicBrainz entries, label info — anything that shows who made the music, and how.

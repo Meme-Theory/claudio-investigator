@@ -49,9 +49,20 @@ Recordings checked
 
 For a person
   - Listen, and compare the files with what is published: Slow River, Glass Houses, Northern Line
+
+To read. If the artist speaks of using AI there, add it with --says
+  - read the bio on https://open.spotify.com/artist/0ExampleArtist00000001
 ```
 
-It asks Apple, MusicBrainz and two published lists of AI artists about the links, needs no API key, and uploads no audio. You can give links on several platforms. If nothing shows that they belong to the same artist, the command stops, so that nobody is judged by somebody else's songs. Once you have compared the pages yourself, confirm it with `--same-artist`. `--record FOLDER` keeps the evidence in a JSON file and builds on it the next time. The rule behind the verdict, with the measurements behind its numbers, is in [`docs/SPEC.md`](docs/SPEC.md).
+It asks Apple, MusicBrainz and two published lists of AI artists about the links, needs no API key, and uploads no audio. You can give links on several platforms. If nothing shows that they belong to the same artist, the command stops, so that nobody is judged by somebody else's songs. Once you have compared the pages yourself, confirm it with `--same-artist`. `--record FOLDER` keeps the evidence in a JSON file and builds on it the next time.
+
+If the artist speaks of using AI on one of the pages to read, or elsewhere, pass on their words, with "yes" if AI makes the music and "partly" if it has a part in it or they leave that open:
+
+```bash
+python -m investigator.main artist LINK [FILE...] --says partly "AI-assisted vocals" https://example.com/interview
+```
+
+The rule behind the verdict, with the measurements behind its numbers, is in [`docs/SPEC.md`](docs/SPEC.md).
 
 ## What works today
 
@@ -59,9 +70,8 @@ It asks Apple, MusicBrainz and two published lists of AI artists about the links
 |---|---|
 | Audio check on local files | works |
 | Artist investigation from links and files | works on your own machine |
+| Answers from public sources about an artist that somebody submits (`manual-investigate.yml`) | works. It hears no audio, so most new acts come back as `unclear` |
 | Frozen test recordings, checked on every change | works |
-| Metadata agent for an artist name (`manual-investigate.yml`) | in use until the artist investigation replaces it there. It hears no audio, so its verdict on a new act is a suspicion |
-| Reading an artist's own statements about using AI | next, see [`docs/SPEC.md`](docs/SPEC.md) |
 | Submissions through the issue forms, quarterly re-checks | not yet |
 
 ## Setup for development
@@ -75,21 +85,16 @@ pip install -e ".[dev,audio]"    # add "analysis" to train the audio model
 pytest
 ```
 
-The metadata agent also needs API keys:
-
-```bash
-cp .env.example .env             # fill in the keys; the file says which are required
-python -m investigator.main investigate "Artist Name"
-```
+Nothing needs an API key. [`.env.example`](.env.example) lists two optional settings.
 
 ## Repo layout
 
 ```
-investigator/         the artist investigation, the audio check, the metadata agent and its tools
+investigator/         the artist investigation and the audio check
 scripts/              audio_set.py: add recordings, train the audio model, report results
 analysis/audio/       the recordings behind the audio check, as measurements
-analysis/             Soul Over AI data and statistics
-data/                 investigations.jsonl, the record of agent runs
+analysis/             a copy of Soul Over AI's data, the reading of its quotes, and statistics
+data/                 investigations.jsonl, verdicts from metadata alone, May to July 2026
 src/                  curated per-artist records ({slug}.json)
 dist/                 generated artists.json (built, not edited)
 docs/                 SPEC, METHODOLOGY, SIGNALS, CALIBRATION_NOTES
@@ -110,7 +115,7 @@ Downstream uses of the database must attribute as: *"Contains information from C
 
 Data by others, each under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/):
 
-- [Soul Over AI](https://souloverai.com), a list of AI artists: a copy in `analysis/soul-over-ai/`, statistics on it in `analysis/`.
+- [Soul Over AI](https://souloverai.com), a list of AI artists: a copy in `analysis/soul-over-ai/`. In `analysis/`, what the quotes in it mean, and statistics.
 - [loved.music AI artists](https://huggingface.co/datasets/VernonLovedMusic/loved-music-ai-artists), a list by the team of loved.music: read at every investigation, no copy here.
 - The [C2PA trust lists](https://github.com/c2pa-org/conformance-public): unchanged copies in `investigator/signers/`.
 

@@ -32,15 +32,15 @@ def _normal(title: str) -> str:
     return re.sub(r"[(\[](?:feat|ft|featuring|with)\b[^)\]]*[)\]]", " ", title)
 
 
-def _letters(title: str) -> str:
+def letters(text: str) -> str:
     """Letters and digits, with the signs that belong to letters in scripts such as Thai and Hindi. Not those of an emoji."""
-    return "".join(c for c in title if unicodedata.category(c)[0] in "LMN" and not "\ufe00" <= c <= "\ufe0f")
+    return "".join(c for c in text if unicodedata.category(c)[0] in "LMN" and not "\ufe00" <= c <= "\ufe0f")
 
 
 @cache
 def plain(title: str) -> str:
     """A title reduced to its letters and digits, or as it is if it has none."""
-    return _letters(_normal(title)) or title
+    return letters(_normal(title)) or title
 
 
 @cache
@@ -48,7 +48,7 @@ def song(title: str) -> str:
     """What the versions of a song have in common: its title without "(Radio Edit)", "[Slowed]" or " - Live"."""
     kept = re.sub(r"[(\[]([^)\]]*)[)\]]", lambda m: m[0] if NUMBERED.search(m[1]) and not VERSION.search(m[1]) else " ", _normal(title))
     head, *tails = kept.split(" - ")
-    return _letters(" ".join([head, *(t for t in tails if not VERSION.search(t))])) or plain(title)
+    return letters(" ".join([head, *(t for t in tails if not VERSION.search(t))])) or plain(title)
 
 
 def _in_a_name(name: str) -> list[str]:

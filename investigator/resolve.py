@@ -10,16 +10,17 @@ from __future__ import annotations
 
 import contextlib
 import re
-from collections.abc import Iterable, Iterator
+from collections.abc import Collection, Iterable, Iterator
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from hashlib import sha256
 from itertools import batched, combinations
-from typing import Any, NamedTuple
+from typing import NamedTuple
 
-from . import lists, web
+from . import forms, lists, web
 from .pages import LinkError, Page, parse
 from .recordings import GENERATORS_SINCE, Recording, in_common, known_date, merge, plain, songs
+from .statements import Statement
 
 APPLE = "https://itunes.apple.com"
 MUSICBRAINZ = "https://musicbrainz.org/ws/2"
@@ -30,8 +31,18 @@ LATE = 1_665_000_000  # Apple numbers its pages and albums as they come in. This
 SAMPLE = 12  # songs
 SHORTEST = 15  # seconds. The audio check takes nothing shorter
 IN_COMMON = 3  # recordings that two pages have to share to be taken for the same artist's
+MANY = 10  # artists on one page. More of them are not all looked at, because each takes a few seconds, nor all named
 
 PERSON = "a person compared the pages"
+
+
+@contextlib.contextmanager
+def reading(source: str, unavailable: dict[str, str]) -> Iterator[None]:
+    """Notes why a source cannot be reached, and goes on without it."""
+    try:
+        yield
+    except OSError as e:  # requests' exceptions are OSErrors too
+        unavailable[source] = str(e)
 
 
 class Tie(NamedTuple):
@@ -45,6 +56,11 @@ class Tie(NamedTuple):
         """Whether a record keeps it. MusicBrainz and Soul Over AI are asked again each time, because they can be corrected."""
         return self.because not in ("MusicBrainz", "Soul Over AI")
 
+    @property
+    def by_songs(self) -> bool:
+        """Whether all that shows it is songs that both pages have. No source has them together, and nobody has compared them."""
+        return self.because in ("songs in common", "loved.music")
+
 
 @dataclass
 class Artist:
@@ -52,21 +68,18 @@ class Artist:
     names: dict[Page, str] = field(default_factory=dict)  # what Apple and MusicBrainz call the owners of pages
     ties: list[Tie] = field(default_factory=list)
     left_out: set[Page] = field(default_factory=set)  # shared with others, or somebody else's, as MusicBrainz has it
+    somebody_elses: set[Page] = field(default_factory=set)  # those of them that it does not have for this artist at all
     recordings: list[Recording] = field(default_factory=list)
     missing: list[str] = field(default_factory=list)  # why there may be more recordings
-    entry: dict[str, Any] | None = None  # the artist in MusicBrainz
+    entry: forms.Entry | None = None  # the artist in MusicBrainz
     others: list[str] = field(default_factory=list)  # who else MusicBrainz has on the artist's pages
     listings: list[lists.Listing] = field(default_factory=list)  # in lists of AI artists
+    statements: list[Statement] = field(default_factory=list)  # what a person has read
     notes: list[str] = field(default_factory=list)  # for a person to look at
     unavailable: dict[str, str] = field(default_factory=dict)  # source -> why it could not be read
 
-    @contextlib.contextmanager
-    def reading(self, source: str) -> Iterator[None]:
-        """Notes a source that cannot be reached, and goes on without it."""
-        try:
-            yield
-        except OSError as e:  # requests' exceptions are OSErrors too
-            self.unavailable[source] = str(e)
+    def reading(self, source: str) -> contextlib.AbstractContextManager[None]:
+        return reading(source, self.unavailable)
 
     @property
     def pages(self) -> dict[Page, str]:
@@ -94,6 +107,25 @@ class Artist:
         new = others({page for r in self.recordings if not r.older for page in r.pages})
         ties = [Tie(tie.because, others(tie.pages)) for tie in self.ties if tie.because != "MusicBrainz"]
         return _first(sorted(self.reach(new, ties), key=lambda page: (page not in new, page)))
+
+    @property
+    def to_compare(self) -> list[Page]:
+        """Pages that nothing shows to be one artist's: the first link and those that are not tied to it, or else two Spotify pages.
+
+        Not links that MusicBrainz has for somebody else, because they are not used. One that it has for several
+        artists can be tied to another page, but it ties no others to each other. And songs do not make one artist
+        of two Spotify pages, because Apple puts artists with the same name on one page.
+        """
+        links = [page for page in self.given if page not in self.somebody_elses]
+        if first := [page for page in links if page not in self.left_out][:1]:
+            tied = self.reach(first)
+            tied |= {page: tie.because for tie in self.ties if not tied.keys().isdisjoint(tie.pages) for page in tie.pages}
+            if apart := [page for page in links if page not in tied]:
+                return first + apart
+        spotify = [page for page in self.pages if page.platform == "spotify"]
+        same = self.reach(spotify[:1], [tie for tie in self.ties if not tie.by_songs])
+        others = [page for page in spotify if page not in same]
+        return spotify[:1] + others if others else []
 
     @property
     def called(self) -> list[tuple[str, str]]:
@@ -134,6 +166,11 @@ class Artist:
             return bool(ours & theirs)
         return bool(mine & listed) and (not self.called or self.is_called(*names))
 
+    def is_listed(self, entry: lists.Listing) -> bool:
+        """Whether an entry on a list is about this artist: `is_meant`, unless their pages all have another name. Then the list can be wrong."""
+        names = {plain(self.names[page]) for page in self.pages if page in self.names}
+        return self.is_meant([entry.name], entry.pages) and (not names or plain(entry.name) in names)
+
     def is_called(self, *names: str) -> bool:
         return not {plain(name) for name in names}.isdisjoint(plain(name) for name, _ in self.called)
 
@@ -165,6 +202,19 @@ class Artist:
         self.recordings = [r for r in self.recordings if r not in lost]
         for r in self.recordings:
             r.pages = [page for page in r.pages if page in pages]
+
+    def heed(self, statements: Iterable[Statement]) -> None:
+        """Adds what a person has read, unless it is on a page that is not known to be this artist's.
+
+        The last reading of a quote counts, wherever it was found: the same words do not mean two things.
+        """
+        read = {}
+        for s in statements:
+            if s.page is None or s.page in self.pages:
+                read[re.sub(r"\W+", "", s.quote).casefold() or s.quote] = s
+            elif not self.unavailable:
+                self.notes.append(f'Neither counted nor kept: "{s.quote}" on {s.link}, because nothing ties that page to this artist')
+        self.statements = list(read.values())
 
     def sample(self, size: int = SAMPLE) -> list[list[Recording]]:
         """The songs to check, in this order: a random one, but the same for everyone who asks.
@@ -200,12 +250,13 @@ def _best_first(versions: list[Recording]) -> list[Recording]:
     return sorted(versions, key=lambda r: (_hard_to_find(r), r.released or "9999", len(r.title), r.title))
 
 
-def resolve(links: Iterable[str], known: Iterable[Tie] = (), same_artist: bool = False) -> Artist:
+def resolve(links: Iterable[str], known: Iterable[Tie] = (), same_artist: bool = False, unavailable: dict[str, str] | None = None) -> Artist:
     """The artist behind these links. Raises LinkError if they do not lead to one.
 
     `known` ties are from records. `same_artist` says that a person has compared the pages behind the links.
+    `unavailable` has the sources that could not be read a moment ago. They are not asked again, and others are added.
     """
-    artist = Artist(list(dict.fromkeys(sorted(map(parse, links)))), ties=list(known))
+    artist = Artist(list(dict.fromkeys(sorted(map(parse, links)))), ties=list(known), unavailable={} if unavailable is None else unavailable)
     if same_artist:
         artist.tie(PERSON, artist.given)
 
@@ -221,7 +272,7 @@ def resolve(links: Iterable[str], known: Iterable[Tie] = (), same_artist: bool =
         if "Soul Over AI" not in artist.unavailable:
             with artist.reading("Soul Over AI"):
                 _soul_over_ai(artist, found)
-    if artist.entry:
+    if artist.entry and "MusicBrainz" not in artist.unavailable:
         with artist.reading("MusicBrainz"):
             found[Page("musicbrainz", artist.entry["id"])] = _musicbrainz_recordings(artist.entry["id"])
     pages = artist.pages
@@ -230,8 +281,9 @@ def resolve(links: Iterable[str], known: Iterable[Tie] = (), same_artist: bool =
     for one, other in combinations(read, 2):
         if other not in artist.reach([one]) and in_common(read[one].recordings, read[other].recordings) >= IN_COMMON:
             artist.tie("songs in common", [one, other])
-    with artist.reading("loved.music"):
-        _loved_music(artist, read)
+    if "loved.music" not in artist.unavailable:
+        with artist.reading("loved.music"):
+            _loved_music(artist, read)
     if not artist.unavailable:
         _compare(artist)
     artist.notes += _doubts(artist, owners)
@@ -245,34 +297,36 @@ def resolve(links: Iterable[str], known: Iterable[Tie] = (), same_artist: bool =
 
 def _compare(artist: Artist) -> None:
     """Raises LinkError if nothing shows that the links are one artist's."""
-    given = [page for page in artist.given if page not in artist.left_out]
-    tied = artist.reach(given[:1])
-    if apart := [page.link for page in given if page not in tied]:
+    if pages := artist.to_compare:
         raise LinkError(
-            f"nothing shows that {given[0].link} and {' and '.join(apart)} belong to the same artist. "
-            "Compare the pages. If they do, add --same-artist, otherwise give one of them"
+            f"nothing shows that {' and '.join(page.link for page in pages)} belong to the same artist. Compare them. "
+            "If they do, give them with --same-artist. If not, give one of them, or if a record ties them, take that out of it"
         )
 
 
 def _doubts(artist: Artist, owners: _Owners) -> Iterator[str]:
     """What a person has to find out about the pages: whose they are where the sources disagree."""
-    for page in sorted(artist.left_out):
-        if artist.entry is None or artist.entry["id"] not in owners[page]:
-            yield f"{page.link} was not used, because MusicBrainz has it as a page of {' and '.join(owners[page].values())}"
-    if about := re.search(r".*\bA\.?I\b.*", (artist.entry or {}).get("disambiguation") or ""):
+    for page in sorted(artist.somebody_elses):
+        yield f"{page.link} was not used, because MusicBrainz has it as a page of {_some(owners[page].values(), ' and ')}"
+    if artist.entry and (about := re.search(r".*\bA\.?I\b.*", artist.entry.get("disambiguation") or "")):
         yield f'MusicBrainz describes this artist as "{about[0]}"'
 
     pages = {*artist.pages, *artist.left_out}
     for entry in lists.soul_over_ai() if "Soul Over AI" not in artist.unavailable else ():
-        shared = [page.link for page in entry.pages if page in pages]
-        if shared and entry not in artist.listings:
-            yield f"Soul Over AI has {' and '.join(shared)} as a page of {entry.name} {entry.pages[0].link}. Find out whether that is this artist"
+        if entry not in artist.listings and any(page in pages for page in entry.pages):
+            yield _close(entry, pages)
         for page in entry.pages if entry in artist.listings else ():
             if not _fits(artist, page, entry.name):
                 yield f"Soul Over AI has {page.link} as a page of {entry.name}, but Apple Music calls that artist {artist.names[page]}. Find out which is right"
     if len({plain(name) for name, _ in artist.called}) > 1:
         names = "; ".join(f"{name} ({where})" for name, where in artist.called)
         yield f"Not the same name everywhere: {names}. Find out whether that is one artist"
+
+
+def _some(names: Iterable[str], between: str) -> str:
+    """The first of these names. A label's channel can have a hundred artists."""
+    names = list(names)
+    return between.join(names[:MANY]) + (f"{between}{len(names) - MANY} more" if len(names) > MANY else "")
 
 
 # ---------- the lists ----------
@@ -283,9 +337,9 @@ def _soul_over_ai(artist: Artist, found: dict[Page, _List]) -> None:
 
     Not a page that Apple has under another name, or that MusicBrainz has for an artist who is not the one in the list.
     """
-    entries = [entry for entry in lists.soul_over_ai() if artist.is_meant([entry.name], entry.pages)]
+    entries = [entry for entry in lists.soul_over_ai() if artist.is_listed(entry)]
     if len(entries) > 1 and not any(page.platform == "spotify" for page in artist.pages):
-        choices = "; ".join(f"{entry.name} {entry.pages[0].link}" for entry in entries)
+        choices = _some((f"{entry.name} {entry.pages[0].link}" for entry in entries), "; ")
         raise LinkError(f"several artists share this page. Add the link of the one you mean: {choices}")
     entered = Artist(_pages(artist.entry), artist.names) if artist.entry else Artist()
     for entry in entries:
@@ -296,6 +350,13 @@ def _soul_over_ai(artist: Artist, found: dict[Page, _List]) -> None:
             artist.tie("Soul Over AI", [page for page in entry.pages if page not in theirs and _fits(artist, page, entry.name)])
 
 
+def _close(entry: lists.Listing, pages: Collection[Page]) -> str:
+    """For a person: an entry with one of these pages that is not known to be about this artist."""
+    shared = [page.link for page in entry.pages if page in pages]
+    who = " ".join([entry.name, *(page.link for page in entry.pages[:1] if page.link not in shared)])
+    return f"{entry.source} has {' and '.join(shared)} as a page of {who}. Find out whether that is this artist"
+
+
 def _fits(artist: Artist, page: Page, name: str) -> bool:
     """Whether Apple has the page under this name, as far as that is known."""
     return plain(artist.names.get(page, name)) == plain(name)
@@ -304,19 +365,22 @@ def _fits(artist: Artist, page: Page, name: str) -> bool:
 def _loved_music(artist: Artist, read: dict[Page, _List]) -> None:
     """The artist's entries in this list, by their Spotify pages.
 
-    If nothing else ties such a page to the others, the same name does, together with a song that has the
-    same title and the same date or ISRC.
+    If nothing else ties such a page to the others, the name does, which `is_listed` compares, together with a
+    song that has the same title and the same date or ISRC.
     """
-    ids = {page.id for page in artist.pages if page.platform == "spotify"}
-    entries = lists.loved_music(ids) if ids else []
-    for entry in entries:
+    theirs = [page for page in artist.pages if page.platform == "spotify"]
+    if not theirs:
+        return  # it is a large file
+    entries = [entry for entry in lists.loved_music() if entry.pages[0] in theirs]
+    artist.notes += [_close(entry, theirs) for entry in entries if not artist.is_listed(entry)]
+    for entry in filter(artist.is_listed, entries):
+        artist.listings.append(entry)
         (spotify,) = entry.pages
         named = {(plain(track["title"]), track[key]) for track in entry.recordings for key in ("isrc", "released")}
         for page, some in read.items():
             here = {(plain(r.title), key) for r in some.recordings for key in (r.released, *r.isrcs) if key and len(key) >= len("2024-05-17")}
-            if named & here and artist.is_called(entry.name) and page not in artist.reach([spotify]):
+            if named & here and page not in artist.reach([spotify]):
                 artist.tie("loved.music", [spotify, page])
-    artist.listings += entries
 
 
 # ---------- Apple ----------
@@ -337,8 +401,8 @@ def _is_out(released: str | None) -> bool:
 def _read_apple(artist: Artist, found: dict[Page, _List], pages: Iterable[Page]) -> None:
     """Adds the songs on those of the pages that are Apple's, and who they are by."""
     for page in pages:
-        if page.platform == "apple" and page not in found and "Apple" not in artist.unavailable:
-            with artist.reading("Apple"):
+        if page.platform == "apple" and page not in found and "Apple Music" not in artist.unavailable:
+            with artist.reading("Apple Music"):
                 name, found[page] = _apple(page)
                 if name:
                     artist.names[page] = name
@@ -354,12 +418,14 @@ def _apple(page: Page) -> tuple[str | None, _List]:
     stores = list(dict.fromkeys((STORE, page.store)))
     for store in stores:
         query = {"id": page.id, "entity": "song", "limit": APPLE_LIMIT, "country": store}
-        rows = web.get(f"{APPLE}/lookup", query)["results"]
-        owner = next((row for row in rows if row.get("wrapperType") == "artist"), None)
+        # A link can name a store that does not exist. Apple's site shows the American one then
+        answer = web.look_up(f"{APPLE}/lookup", query, forms.Apple, nothing=() if store == STORE else (400,))
+        rows = answer["results"] if answer else []
+        owner = next((row for row in rows if row.get("wrapperType") == "artist" and row.get("artistName")), None)
         if owner is None:
             continue
         name = name or owner["artistName"]
-        tracks = [row for row in rows if row.get("wrapperType") == "track"]
+        tracks = [row for row in rows if row.get("wrapperType") == "track" and row.get("trackName")]
         recordings += [
             Recording(
                 title=row["trackName"],
@@ -370,7 +436,7 @@ def _apple(page: Page) -> tuple[str | None, _List]:
                 late=min(int(page.id), row.get("collectionId") or 0) >= LATE,
             )
             for row in tracks
-            if row.get("artistId") == owner["artistId"]  # not songs that only feature the artist
+            if row.get("artistId") == owner.get("artistId")  # not songs that only feature the artist
         ]
         if len(tracks) >= APPLE_LIMIT:
             missing = f"Apple gives out {APPLE_LIMIT} songs at most"
@@ -404,7 +470,8 @@ class _Owners(dict[Page, dict[str, str]]):
 
     def __init__(self) -> None:
         super().__init__()
-        self.entries: dict[str, dict[str, Any]] = {}
+        self.entries: dict[str, forms.Entry] = {}
+        self.names: dict[str, str] = {}
 
     def ask(self, pages: Iterable[Page]) -> None:
         new = [page for page in dict.fromkeys(pages) if page not in self]
@@ -413,19 +480,27 @@ class _Owners(dict[Page, dict[str, str]]):
         for page in new:
             if page.platform != "musicbrainz":
                 addresses |= dict.fromkeys(_addresses(page))
-            elif entry := web.look_up(f"{MUSICBRAINZ}/artist/{page.id}", {"inc": "url-rels+artist-rels+event-rels", "fmt": "json"}):
-                self.entries[entry["id"]] = entry  # another ID than the page's, if the entry was merged into that one
+            elif entry := web.look_up(f"{MUSICBRAINZ}/artist/{page.id}", {"inc": "url-rels+artist-rels+event-rels", "fmt": "json"}, forms.Entry, (400, 404)):
+                self.entries[page.id] = self.entries[entry["id"]] = entry  # another ID than the page's, if the entry was merged into that one
                 self._add(page, entry)
         for some in batched(addresses, 60):  # more would make the address of the call too long
-            answer = web.look_up(f"{MUSICBRAINZ}/url", [*(("resource", address) for address in some), ("inc", "artist-rels"), ("fmt", "json")]) or {}
+            query = [*(("resource", address) for address in some), ("inc", "artist-rels"), ("fmt", "json")]
+            answer = web.look_up(f"{MUSICBRAINZ}/url", query, forms.SeveralOwned | forms.Owned) or {"urls": []}
             for url in answer.get("urls", [answer]):
-                for relation in url.get("relations", []):
-                    if relation.get("artist"):
-                        self._add(parse(url["resource"]), relation["artist"])
+                for relation in url["relations"]:
+                    self._add(parse(url["resource"]), relation["artist"])
 
-    def _add(self, page: Page, who: dict[str, Any]) -> None:
+    def _add(self, page: Page, who: forms.Named) -> None:
+        self.names[who["id"]] = who["name"]
         about = f" ({who['disambiguation']})" if who.get("disambiguation") else ""
         self[page][who["id"]] = f"{who['name']}{about} https://musicbrainz.org/artist/{who['id']}"
+
+    def entry(self, mbid: str) -> forms.Entry:
+        """The entry of an artist whom MusicBrainz has on a page."""
+        self.ask([Page("musicbrainz", mbid)])
+        if mbid not in self.entries:
+            raise web.Unreadable(f"it has artist {mbid} on a page, but no entry of theirs")
+        return self.entries[mbid]
 
 
 def _musicbrainz(artist: Artist, owners: _Owners, found: dict[Page, _List]) -> None:
@@ -433,24 +508,23 @@ def _musicbrainz(artist: Artist, owners: _Owners, found: dict[Page, _List]) -> N
 
     A page that it has for several artists identifies none of them.
     """
-    artist.left_out = set()  # who somebody else is can change once the artist is found
+    artist.left_out, artist.somebody_elses = set(), set()  # who somebody else is can change once the artist is found
     owners.ask(artist.pages)
     if artist.entry is None and (mbid := _find(artist, owners, found)):
-        page = Page("musicbrainz", mbid)
-        owners.ask([page])
-        artist.entry = entry = owners.entries[mbid]
-        artist.names[page] = entry["name"]
-        earlier = [old for old in owners if old.platform == "musicbrainz" and mbid in owners[old]]
+        artist.entry = entry = owners.entry(mbid)
+        artist.names[Page("musicbrainz", entry["id"])] = entry["name"]
+        earlier = [old for old in owners if old.platform == "musicbrainz" and entry["id"] in owners[old]]
         artist.tie("MusicBrainz", [*earlier, *_pages(entry)])
         owners.ask(artist.pages)
     own = artist.entry["id"] if artist.entry else ""
     others = {page: {who for mbid, who in owners[page].items() if mbid != own} for page in artist.pages}
     artist.left_out = {page for page in others if others[page]}
+    artist.somebody_elses = {page for page in artist.left_out if own not in owners[page]}
     shared = [page for page in others if own in owners[page] and page.platform != "youtube"]  # the artists of a label can share a channel
     artist.others = sorted({who for page in shared for who in others[page]})
 
 
-def _pages(entry: dict[str, Any]) -> list[Page]:
+def _pages(entry: forms.Entry) -> list[Page]:
     """The pages that MusicBrainz has for an artist, its own first."""
     pages = [Page("musicbrainz", entry["id"])]
     for relation in entry["relations"]:
@@ -466,21 +540,24 @@ def _find(artist: Artist, owners: _Owners, found: dict[Page, _List]) -> str | No
         raise LinkError(f"MusicBrainz has no artist {gone[0]}")
     given = [page for page in artist.given if owners[page]]
     if given and not _shared(owners, given):
-        who = "; ".join(f"{page.link} to {' and '.join(owners[page].values())}" for page in given)
+        who = "; ".join(f"{page.link} to {_some(owners[page].values(), ' and ')}" for page in given)
         raise LinkError(f"according to MusicBrainz, these links belong to different artists: {who}")
     for pages in (given, artist.reach(artist.given, [tie for tie in artist.ties if tie.lasting])):
         if len(shared := _shared(owners, pages)) == 1:
             return shared.pop()
     if given and given == artist.given:
-        choices = "; ".join(sorted(owners[given[0]][mbid] for mbid in _shared(owners, given)))
+        choices = _some(sorted(owners[given[0]][mbid] for mbid in _shared(owners, given)), "; ")
         raise LinkError(f"several artists share this page. Add the link of the one you mean: {choices}")
     if not artist.called:
         return None  # a list may know the name
-    listed = {mbid for page in artist.pages for mbid in owners[page]}
-    owners.ask(Page("musicbrainz", mbid) for mbid in listed)
+    listed = sorted({mbid for page in artist.pages for mbid in owners[page]})
+    if len(listed) > MANY:
+        theirs = {mbid for page in artist.pages if page.platform == "spotify" for mbid in owners[page]}
+        listed = [mbid for mbid in listed if mbid in theirs or artist.is_called(owners.names[mbid])]
     meant = []
     for mbid in listed:
-        entry, pages = owners.entries[mbid], _pages(owners.entries[mbid])
+        entry = owners.entry(mbid)
+        pages = _pages(entry)
         _read_apple(artist, found, pages)
         if artist.is_meant([entry["name"], *(artist.names[page] for page in pages if page in artist.names)], pages):
             meant.append(mbid)
@@ -496,17 +573,17 @@ def _shared(owners: _Owners, pages: Iterable[Page]) -> set[str]:
 def _musicbrainz_recordings(mbid: str) -> _List:
     """The first hundred recordings MusicBrainz has for an artist, with their ISRCs. Not those on which they are a guest."""
     query = {"artist": mbid, "inc": "isrcs+artist-credits", "limit": MUSICBRAINZ_LIMIT, "fmt": "json"}
-    answer = web.get(f"{MUSICBRAINZ}/recording", query)
+    answer = web.get(f"{MUSICBRAINZ}/recording", query, form=forms.MusicBrainzRecordings)
     recordings = [
         Recording(
             title=row["title"],
             released=known_date(row.get("first-release-date")),
             seconds=row["length"] / 1000 if row.get("length") else None,
-            isrcs=row.get("isrcs", []),
+            isrcs=sorted(row.get("isrcs") or []),
             pages=[Page("musicbrainz", mbid)],
         )
         for row in answer["recordings"]
-        if row["artist-credit"][0]["artist"]["id"] == mbid
+        if [credit["artist"]["id"] for credit in row["artist-credit"]][:1] == [mbid]
     ]
     total = answer["recording-count"]
     cut_off = f"only {MUSICBRAINZ_LIMIT} of the {total} recordings in MusicBrainz were read" if total > MUSICBRAINZ_LIMIT else None
@@ -518,9 +595,9 @@ def _musicbrainz_recordings(mbid: str) -> _List:
 
 def candidates(name: str) -> list[dict[str, str]]:
     """Artists with this or a similar name on Apple. A name is shared, so someone has to pick one."""
-    rows = web.get(f"{APPLE}/search", {"term": name, "entity": "musicArtist", "limit": 10})["results"]
+    rows = web.get(f"{APPLE}/search", {"term": name, "entity": "musicArtist", "limit": 10}, form=forms.Apple)["results"]
     return [
-        {"name": row["artistName"], "genre": row.get("primaryGenreName", ""), "link": row["artistLinkUrl"].split("?")[0]}
+        {"name": row["artistName"], "genre": row.get("primaryGenreName") or "", "link": Page("apple", str(row["artistId"])).link}
         for row in rows
-        if row.get("artistLinkUrl")
+        if row.get("artistName") and row.get("artistId")
     ]

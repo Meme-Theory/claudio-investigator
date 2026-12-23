@@ -52,11 +52,11 @@ def files(sounds, tmp_path_factory):
     folder = tmp_path_factory.mktemp("files")
     made = []
 
-    def make(*names: str, marked: bool = False) -> list[Path]:
+    def make(*names: str, marked: bool = False, seconds: float = SECONDS) -> list[Path]:
         paths = [folder / f"{name}.wav" for name in names]
         for path in paths:
             made.append(path)
-            test_audio.write_wav(path, sounds[marked])
+            test_audio.write_wav(path, sounds[marked] if seconds == SECONDS else test_audio.noise(seconds))
             path.write_bytes(path.read_bytes() + b"junk\x04\0\0\0" + len(made).to_bytes(4))
         return paths
 
@@ -87,13 +87,19 @@ def test_generated_files(act, files):
     assert "Songs to check" not in text, "enough were checked"
 
 
-def test_without_files_it_names_the_songs_to_check(act):
+def test_it_names_the_songs_to_check(act, files):
     act.album("111", "Some Name", ["New 0 (Slowed)"], seconds=SECONDS + 9)
     status, text = claudio("artist", SPOTIFY)
     assert status == 0
     assert "6 songs in 7 versions from 2024\n" in text and "unclear: nothing settles it" in text
     listed = section(text, "Songs to check, in this order").splitlines()
     assert [line.split("0:20  ")[1] for line in listed] == [f"{title}  https://music.apple.com/us/song/{int(title[-1]) + 1}" for title in SAMPLE]
+
+    act.album("111", "Some Name", ["Old", "Old (Live)"], released="2015-05-17")
+    _, text = claudio("artist", SPOTIFY, *files("New 0 (Slowed)", seconds=SECONDS + 9))
+    assert "7 songs in 9 versions from 2015 to 2024, 1 of them from before 2023\n" in text
+    listed = section(text, "Songs to check, in this order")
+    assert "New 0" not in listed and "New 1" in listed, "one version of a song is enough"
 
 
 def test_files_of_something_else_are_not_counted(act, files):
@@ -193,7 +199,7 @@ def test_a_tag_sends_a_file_to_a_person(act, files, monkeypatch):
 def test_a_name_gets_candidates_and_no_verdict(act):
     status, text = claudio("artist", "some", "name")
     assert status == 0
-    assert "Which one?" in text and APPLE in text
+    assert "Which one?" in text and f" Pop {APPLE}" in " ".join(text.split())
     assert "nobody called" in claudio("artist", "somebody", "else")[1]
     act.down = {"itunes.apple.com"}
     status, text = claudio("artist", "some", "name")
@@ -222,7 +228,7 @@ def test_what_cannot_be_read_is_an_error(act, files, tmp_path):
     assert claudio("artist", SPOTIFY)[0] == 1
     status, text = claudio("artist", SPOTIFY, "--record", tmp_path / "records")
     assert status == 1
-    assert "unclear: Apple could not be read" in text and "Not saved: a source could not be read" in text
+    assert "unclear: Apple Music could not be read" in text and "Not saved: a source could not be read" in text
     assert not list((tmp_path / "records").iterdir())
 
 
@@ -248,11 +254,10 @@ def test_names_in_another_encoding(act, files, tmp_path):
 def test_text_from_elsewhere_never_starts_a_line(act, files, monkeypatch, tmp_path):
     """GitHub Actions obeys lines such as "::add-mask::"."""
     entry = {
-        "name": "::x::", "spotify": SPOTIFY[-22:], "apple": None, "youtube": None, "removed": False, "disclosure": "none",
+        "id": "x", "name": "::x::", "spotify": SPOTIFY[-22:], "apple": None, "youtube": None, "removed": False, "disclosure": "none",
         "notes": "One\n::x::Two", "markers": [], "issue": None, "dateAdded": "2025-11-25",
     }  # fmt: skip
-    (tmp_path / "artists.json").write_text(json.dumps([entry]))
-    use_soul_over_ai(monkeypatch, tmp_path / "artists.json")
+    use_soul_over_ai(monkeypatch, tmp_path, [entry])
     act.entries[MB] |= {"name": "::x::", "disambiguation": "an AI\n::x::"}
     act.album("111", "::x::", ["::x::Song"], seconds=SECONDS)
     _, text = claudio("artist", SPOTIFY, *files("::x::", "::x::Song", marked=True))
@@ -279,6 +284,83 @@ def test_a_date_that_the_isrc_contradicts_is_shown(internet, files):
 def test_wrong_use(internet, args, reason):
     status, text = claudio("artist", *args)
     assert status == 2 and reason in text and "ShareCode123" not in text
+
+
+# ---------- what the artist says ----------
+
+READ = "To read. If the artist speaks of using AI there, add it with --says"
+
+
+def test_words_that_a_person_has_read_count(act, tmp_path):
+    status, text = claudio("artist", SPOTIFY, "--says", "yes", " All songs\nmade with AI ", "https://www.instagram.com/some.name/?igsh=ShareCode123", "--record", tmp_path)
+    assert status == 0 and "\nai: the artist says so\n" in text and "ShareCode123" not in text
+    assert 'yes ("All songs made with AI" on https://www.instagram.com/some.name/)' in text and READ not in text
+    (statement,) = kept(tmp_path)["statements"]
+    assert {key: statement[key] for key in ("says", "quote", "link")} == {"says": "yes", "quote": "All songs made with AI", "link": "https://www.instagram.com/some.name/"}
+
+    assert "\nai: the artist says so\n" in claudio("artist", SPOTIFY, "--record", tmp_path)[1], "the record keeps it"
+    _, text = claudio("artist", SPOTIFY, "--says", "partly", "All songs made with AI", "https://www.instagram.com/some.name/", "--record", tmp_path)
+    assert "likely_ai: the artist says that AI was used\n" in text, "somebody read it again"
+    assert [s["says"] for s in kept(tmp_path)["statements"]] == ["partly"]
+
+    claudio("artist", SPOTIFY, "--says", "yes", "ALL songs: made with AI!", "https://instagram.com/some.name", "--record", tmp_path)
+    (statement,) = kept(tmp_path)["statements"]
+    assert (statement["says"], statement["link"]) == ("yes", "https://instagram.com/some.name"), "also if the address or the signs are written in another way"
+    claudio("artist", SPOTIFY, "--says", "partly", "Some songs are made with AI", "https://instagram.com/some.name", "--record", tmp_path)
+    assert [s["says"] for s in kept(tmp_path)["statements"]] == ["yes", "partly"], "these are other words"
+
+
+def test_words_on_somebody_elses_page_do_not_count(act, tmp_path):
+    _, text = claudio("artist", SPOTIFY, "--says", "yes", "Made with AI", YOUTUBE, "--record", tmp_path)
+    assert "unclear: nothing settles it\n" in text and not kept(tmp_path)["statements"]
+    assert f'Neither counted nor kept: "Made with AI" on {YOUTUBE}, because nothing ties that page to this artist' in section(text, "For a person")
+    _, text = claudio("artist", SPOTIFY, YOUTUBE, "--same-artist", "--says", "yes", "Made with AI", YOUTUBE, "--record", tmp_path)
+    assert "\nai: the artist says so\n" in text and len(kept(tmp_path)["statements"]) == 1
+
+    act.down = {"musicbrainz.org"}
+    assert "nothing ties" not in claudio("artist", SPOTIFY, "--says", "yes", "Made with AI", YOUTUBE)[1], "MusicBrainz might"
+
+
+def test_there_is_something_to_read_as_long_as_it_matters(act, files, monkeypatch, tmp_path):
+    act.artist(MB, "Some Name", (SPOTIFY, APPLE, YOUTUBE))
+    assert section(claudio("artist", SPOTIFY)[1], READ).splitlines() == [f"  - read the bio on {SPOTIFY}", f"  - read the description on {YOUTUBE}"]
+
+    monkeypatch.setenv("YOUTUBE_API_KEY", "SecretKey123")
+    act.channels["@some.name"] = "\n::x::Songs made with AI"
+    status, text = claudio("artist", SPOTIFY, "--record", tmp_path)
+    assert status == 0 and f'  - "::x::Songs made with AI" on {YOUTUBE}' in section(text, READ)
+    assert "unclear: nothing settles it\n" in text, "a program must not conclude anything from it"
+    assert "made with AI" not in json.dumps(kept(tmp_path)), "or keep it"
+    assert "made with AI" not in claudio("artist", SPOTIFY, "--json")[1]
+
+    assert READ not in claudio("artist", SPOTIFY, "--says", "partly", "Made with AI", YOUTUBE)[1]
+    act.artist(MB, "Some Name", (SPOTIFY, APPLE, YOUTUBE), shows=3)
+    act.asked.clear()
+    assert READ not in claudio("artist", SPOTIFY)[1], "a documented performer"
+    assert not any("googleapis" in address for address in act.asked)
+
+
+def test_a_channel_that_cannot_be_read_is_an_error(act, monkeypatch, tmp_path):
+    act.artist(MB, "Some Name", (SPOTIFY, APPLE, YOUTUBE))
+    monkeypatch.setenv("YOUTUBE_API_KEY", "SecretKey123")
+    act.down = {"www.googleapis.com"}
+    for how in ([], ["--json"]):
+        status, text = claudio("artist", SPOTIFY, "--record", tmp_path, *how)
+        assert status == 1 and text.count(f"{YOUTUBE} could not be read: www.googleapis.com does not answer") == 1 and "SecretKey123" not in text
+    assert kept(tmp_path)["verdict"] == "unclear", "the verdict does not rest on it"
+
+
+@pytest.mark.parametrize(
+    ("says", "reason"),
+    [
+        (("yes", " ", "https://band.example"), "--says needs the artist's own words"),
+        (("yes", "Made with AI", "their website"), "their website is not the address of a page"),
+        (("no", "Made without AI", "https://band.example"), "'no' is not one of 'yes', 'partly'"),
+    ],
+)
+def test_wrong_use_of_says(internet, says, reason):
+    status, text = claudio("artist", SPOTIFY, "--says", *says)
+    assert status == 2 and reason in text
 
 
 # ---------- the record ----------
@@ -341,6 +423,14 @@ def test_the_record_is_built_on_and_judged_again_without_audio(act, files, tmp_p
     assert [row["title"] for row in after] == [*(row["title"] for row in before["recordings"]), "Something New"]
     assert [row["copies"] for row in after[:-1]] == [row["copies"] for row in before["recordings"]]
     assert [row["absent"] for row in after] == [True] * 6 + [False]
+
+
+def test_a_second_run_changes_nothing(act, files, tmp_path):
+    act.recordings[MB] = [{"title": "Not on Apple", "first-release-date": "2024", "length": SECONDS * 1000, "isrcs": ["USS1Z2400002", "USS1Z2400001"]}]
+    claudio("artist", SPOTIFY, *files("New 4", marked=True), "--says", "partly", "Made with AI", "https://example.com/interview", "--record", tmp_path)
+    before = kept(tmp_path)
+    claudio("artist", SPOTIFY, "--record", tmp_path)
+    assert {**kept(tmp_path), "investigated": before["investigated"]} == before
 
 
 def test_nothing_is_missed_while_a_source_is_down(act, files, tmp_path):

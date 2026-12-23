@@ -32,6 +32,7 @@ from .pages import LinkError, Page, parse
 from .recordings import Recording, find, known_date, song, songs
 from .resolve import Artist, Tie
 from .rule import Answer, Decision, Finding
+from .statements import Statement
 
 
 class Unusable(Exception):
@@ -146,6 +147,7 @@ def build(artist: Artist, decision: Decision, today: str) -> dict[str, Any]:
         "answers": {name: getattr(decision, name)._asdict() for name in ("generated", "disclosed", "page", "performer")},
         "for_a_person": decision.for_a_person,
         "listings": [asdict(x) for x in artist.listings],
+        "statements": [asdict(x) for x in artist.statements],
         "releases": {
             "songs": len(by_song),
             "before_generators": sum(any(r.older for r in versions) for versions in by_song.values()),
@@ -284,6 +286,7 @@ class _Record(_Pages):
     verdict: str
     because: str
     investigated: str
+    statements: list[Statement] = []
     recordings: list[_Recording]
 
 
@@ -301,6 +304,7 @@ class Earlier:
     name: str | None
     verdict: Answer
     day: str
+    statements: list[Statement]
     recordings: list[Recording]
 
 
@@ -355,7 +359,7 @@ def read(path: Path) -> Earlier:
         Recording(r.title, r.released, r.seconds, r.isrcs, r.link, r.pages, late=r.date_disputed, copies=[_evidence(r.title, copy) for copy in r.copies])
         for r in record.recordings
     ]
-    return Earlier(record.artist, Answer(record.verdict, record.because), record.investigated, recordings)
+    return Earlier(record.artist, Answer(record.verdict, record.because), record.investigated, record.statements, recordings)
 
 
 def _evidence(title: str, copy: _Copy) -> Evidence:
