@@ -1,8 +1,6 @@
-"""Pydantic schemas for verdicts and curated artist records.
+"""The form of the verdicts in data/investigations.jsonl. Only github_io.py still names these classes.
 
-The verdict shape is what the agent's `submit_verdict` tool produces.
-The record shape is what lands in `src/{slug}.json` and what `dist/artists.json`
-concatenates.
+An artist investigation keeps its record in the form that record.py defines.
 """
 
 from __future__ import annotations
@@ -10,17 +8,14 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 VerdictLabel = Literal["ai", "likely_ai", "unclear", "likely_human", "human"]
 EvidenceWeight = Literal["low", "medium", "high"]
 
-# Confidence is a discrete 4-bucket scale (see rubric SYSTEM_PROMPT rule 0).
-# The model is not calibrated well enough for a continuous 0.0-1.0 number to
-# carry meaning — outputting 0.87 vs 0.92 across runs for similar evidence is
-# fabrication. Enforcing the bucket set at the schema level means a verdict
-# with a non-bucket value (0.80, 0.85, 0.92, etc.) gets rejected at
-# Verdict() construction time and fed back through the agent's retry loop.
+# Confidence is a discrete 4-bucket scale. A language model is not calibrated
+# well enough for a continuous 0.0-1.0 number to carry meaning — outputting
+# 0.87 vs 0.92 across runs for similar evidence is fabrication.
 CONFIDENCE_BUCKETS: tuple[float, ...] = (0.50, 0.70, 0.90, 0.95)
 
 
@@ -85,37 +80,6 @@ class Verdict(BaseModel):
                 f"0.95 for explicit self-disclosure only."
             )
         return v
-
-    @model_validator(mode="after")
-    def _pooled_identity_forbids_human_verdict(self) -> Verdict:
-        """Schema-enforce RULE B: collision detected → not human.
-
-        If the agent flagged `pooled-identity` (the collision marker), it
-        has acknowledged a same-name pooling scenario. Per RULE B that is
-        a hard `ai` verdict — `human`/`likely_human` are forbidden and
-        `unclear` is also forbidden (the collision IS the verdict). The
-        agent's retry-on-bad-submit loop will feed this back so the model
-        either drops the marker (must show why pooling isn't real) or
-        picks a non-human verdict.
-        """
-        if "pooled-identity" in self.markers and self.verdict in (
-            "human", "likely_human", "unclear"
-        ):
-            raise ValueError(
-                f"verdict={self.verdict!r} is forbidden when marker "
-                f"`pooled-identity` is set. Per RULE B, a same-name "
-                f"collision is, by itself, an `ai` verdict at confidence "
-                f"0.90 — the pooling-by-name mechanism IS the laundering, "
-                f"and DSP attribution of the URL-anchored material to a "
-                f"specific candidate is exactly what the attacker "
-                f"controls (and therefore not credible). Either change "
-                f"verdict to `ai` (or `likely_ai` if you have artifact-"
-                f"level positive evidence about authorship that overrides "
-                f"the collision), or drop the `pooled-identity` marker "
-                f"and explain in reasoning why the same-name pooling is "
-                f"not actually a collision."
-            )
-        return self
 
 
 class ArtistRecord(BaseModel):

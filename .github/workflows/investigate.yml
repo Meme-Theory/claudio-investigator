@@ -27,11 +27,6 @@ jobs:
 
       - name: Run investigation
         env:
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-          YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
-          DISCOGS_TOKEN: ${{ secrets.DISCOGS_TOKEN }}
-          LASTFM_API_KEY: ${{ secrets.LASTFM_API_KEY }}
-          GENIUS_TOKEN: ${{ secrets.GENIUS_TOKEN }}
           MUSICBRAINZ_USER_AGENT: 'ClAudioInvestigator/0.0.1 (https://github.com/${{ github.repository }})'
           ISSUE_BODY: ${{ github.event.issue.body }}
           ISSUE_NUMBER: ${{ github.event.issue.number }}

@@ -1,6 +1,6 @@
 # Calibration Notes
 
-**Status:** Phase 0 complete (2026-05-17). EDA ran against Soul Over AI corpus at commit `c9e2e0f036a04d4f9f62b2614912b96bcdc8c017`. 1,375 active entries analyzed.
+Statistics on the list of Soul Over AI, from 2026-05-17, and what followed from them for the markers in [`SIGNALS.md`](SIGNALS.md). The investigation in [`SPEC.md`](SPEC.md) uses neither. The analysis ran against Soul Over AI corpus at commit `c9e2e0f036a04d4f9f62b2614912b96bcdc8c017`. 1,375 active entries analyzed.
 
 Outputs:
 - `analysis/marker_priors.json` — frozen empirical priors

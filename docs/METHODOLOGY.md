@@ -1,60 +1,65 @@
 # Methodology
 
-> **Status:** Draft skeleton. Public-facing version lands in Phase 4 once the rubric has run against a calibration set and we have real numbers to report. This file is intentionally honest about what is and isn't decided.
+ClAudio Investigator asks whether an artist's recordings were made with an AI music generator. This page explains how it finds out, how far the answer can be trusted, and what to do if it is wrong.
 
-## What ClAudio Investigator does
+## Listening for a generator's fingerprint
 
-Given an artist name, ClAudio Investigator runs a Claude Haiku 4.5 agent that queries free public music APIs (iTunes, Spotify, YouTube, MusicBrainz, Discogs, Deezer, Last.fm, Genius), gathers metadata signals, and renders a structured verdict on whether the artist appears to be AI-generated, human, or somewhere in between.
+A music generator does not record sound. It works out a compact code and then expands it into audio in several steps, each of which multiplies the number of samples. Those steps leave traces. Most generators leave faint, steady tones at regular spacings: every 200 Hz in songs made with Suno, every 689 Hz with MiniMax Music 3. Others, such as Udio, leave a fixed ripple across the whole spectrum. Both are far too quiet to notice, and both stay exactly where they are while the music changes. Average the spectrum of a whole song and the music blurs together, while the pattern stands out.
 
-The verdict is one of five values: `ai`, `likely_ai`, `unclear`, `likely_human`, `human`. Each verdict has an attached confidence (0.0–1.0), a list of signal markers, an evidence trail, and a short written reasoning. All of that lands as a JSON file at `src/{slug}.json` and as a comment on the originating GitHub issue.
+The audio check measures that pattern and compares it with recordings by nine generators and by human artists: ACE-Step, ElevenLabs, Lyria, MiniMax, Mureka, Riffusion, Sonauto, Suno and Udio. If the match is close enough, it reports that a generator's fingerprint was found.
 
-## What it does *not* do
+Anyone can run it on a file: see the [README](../README.md). It runs on your own computer and uploads nothing.
 
-- **It does not analyze audio.** This is metadata fingerprinting only. Audio classification is deferred to a possible Phase 5; we want to see how far metadata alone can go.
-- **It does not accuse individual humans.** Verdicts are about projects and catalogs, not about people. A project can be AI-generated regardless of whether one specific track involved human creative work.
-- **It does not produce a binary "is AI" judgment.** The five-value scale exists because the truth is genuinely a spectrum — human/AI collaboration is a real category, not a copout.
+## How well it works
 
-## How the agent reasons
+On 1,819 recordings by the nine generators it found a fingerprint in 96% of them, from 91% for Lyria to 100% for ACE-Step and MiniMax. On 3,219 recordings by people, all published before November 2022, it wrongly reported 18, about one in 180. Among independent uploads to the Internet Archive it was one in 100. Of 62 human artists with three or more recordings, none had a fingerprint in more than one.
 
-The agent has access to a fixed set of tools, one per API source plus a vision tool for album-art analysis. It picks which tools to call and in what order — there's no fixed pipeline. The constraints are:
+None of these recordings were used to train the check. The full tables, the sources and the way to recompute every number are in [`analysis/audio/README.md`](../analysis/audio/README.md).
 
-- The system prompt, in `investigator/rubric.py`. This tells the agent what signals matter and how to calibrate confidence.
-- A budget cap of 12 iterations, 20k tokens, $0.50 per investigation. Most investigations land at $0.03–0.10.
-- The signal taxonomy in `docs/SIGNALS.md`, which the agent must use when flagging markers.
+## What it cannot tell
 
-## Confidence calibration
+- **It cannot prove that a person made something.** "No known fingerprint" means that none of the nine generators' patterns was found. A generator it has never met usually goes unnoticed.
+- **It can be got around.** Converting to MP3 or AAC does not hide the fingerprint, and neither does mastering. Changing the speed, or mixing the song with other music, hides it more often than not. Changing the pitch, or playing the song in a room and recording it again, hides it in at least nine cases out of ten.
+- **Other neural tools can fool it.** A voice lifted out of an older record with a stem splitter carries the splitter's traces, which look like a generator's. The check has learned two common splitters. Voices from a splitter it had not learned passed for generated in one to four cases out of ten.
+- **It cannot say which part was generated.** A song written and played by people, with a generated voice on top, can come out either way.
+- **It needs a decent copy.** Files shorter than 15 seconds or without treble are refused rather than guessed at.
 
-| Confidence | Interpretation | What happens |
-|---|---|---|
-| ≥ 0.90 | Multiple strong, independent signals; no contradiction | PR auto-opened to `src/` |
-| 0.70–0.90 | Strong but with some ambiguity | Auto-merge only if ≥ 3 markers, else `needs-review` |
-| 0.50–0.70 | Mixed signals | Labeled `needs-review`, no PR |
-| < 0.50 | Insufficient evidence | Labeled `low-confidence`, comment only |
+## Reading the generator's label
 
-These thresholds will be re-tuned once Phase 0 EDA data + Phase 2 calibration results land.
+Some generators sign the files they hand out. The label says that a model created the file, and the signature shows who says so and that nothing has been changed since. If the generator itself signed it, that settles the question for this file. Most files that reach listeners have been converted on the way and carry no label, so a missing one shows nothing.
 
-## Re-investigation
+## From recordings to an artist
 
-Entries are re-investigated quarterly. Verdicts can shift over time — an artist who initially looked AI-generated may accumulate Discogs entries, live performance history, or a clear human attribution, and get demoted from `likely_ai` to `unclear` or `likely_human`. The inverse is rarer but possible (an artist deletes their socials and live history disappears).
+One recording never decides about an artist.
 
-The full investigation history is preserved in the entry's revision history; the *current* verdict is what `src/{slug}.json` shows.
+- **Whose songs.** Names are shared, so an artist is identified by their pages on the platforms. A page counts only if a public source ties it to the artist, if it has several songs in common with their other pages, or if someone has compared the pages. Songs alone do not show that two Spotify pages belong to one artist, because Apple puts artists with the same name on one page.
+- **Which songs.** They are picked at random from what the artist released since 2023, in an order that is the same for everyone who asks. That way nobody can simply pick the songs that speak for or against an artist, and leaving one out counts against whatever the others show. Several versions of a song count once.
+- **How many.** "Most releases" takes a generator's mark in at least two of them. And going by the share of marks, more than half of everything released has to be generated. A single mark is treated as a possible false alarm. A person listens before a finding on only a few songs is published.
+- **What came before.** Songs from before 2023 are not generated by any generator the check knows. Of 45 established artists, 44 had five or more of those. Of 1,202 listed AI acts, 25 did.
+- **What others say.** Two published lists of AI artists are looked up. An entry there is somebody's assessment, and there are real performers on such lists too. If nothing else is known, it makes the verdict `likely_ai`. Once songs were checked and had no fingerprint, it is `unclear` instead.
+- **Who performs.** An artist who is known to have live shows, band members or a body of work from before 2023 is never called AI, not even `likely_ai`. Other people's uploads can end up on their page. The verdict is then `unclear`, and a person finds out who released the generated songs.
+- **Who uses the name now.** Some AI acts take the name of an artist who has stopped, and platforms put both on one page. So after five years or more in which nothing was heard of an artist, what came before no longer speaks for the new songs. If these are the larger part of the page, the verdict is about them alone and says so. It is not about the earlier artist. Someone who comes back after a long break looks the same at first, and a person has to tell the two apart.
+- **What the artist says.** Their own words about using AI are quoted and linked, once somebody has read them. Someone who says that AI helped with a part has not said that the music is generated. The quotes in one of the lists, 293 of them, were read in advance by a language model, in two separate passes. [The result](../analysis/soul-over-ai-quotes.json) can be corrected like everything else here.
 
-## Removal requests
+The result is four separate answers: whether the audio was generated, whether that is disclosed, whether the page is the artist's own, and whether there is a documented performer. They are summed up in one of five verdicts: `ai`, `likely_ai`, `unclear`, `likely_human` or `human`. `unclear` is a common one, and it means what it says. If nothing suspicious is found on a new act that nobody has documented, the verdict is `unclear` and not `human`. The complete rule is in [`SPEC.md`](SPEC.md), together with what it cannot rule out, such as backdated releases. Anyone can run it: see the [README](../README.md).
 
-Artists or rights-holders who believe their entry is wrong can open a removal-request issue (Phase 4). The flow is:
-1. The originating verdict is re-run with a fresh investigation.
-2. If the new verdict drops below `likely_ai`, the entry is removed.
-3. If it remains `ai` / `likely_ai` with high confidence and contradicting evidence is not produced, the entry stands.
+## When somebody submits an artist
 
-## Sources of error
+An artist can also be submitted by name and links, without audio. The answer then rests on public sources alone: the artist's catalogue, MusicBrainz, and the two lists with their quotes. That is enough to recognise most artists who have a body of work from before 2023, and those who are on a list. It is not enough for most new acts, and their answer is `unclear`. A name alone gets no verdict, because names are shared. The answer then says who has this name.
 
-- **Tool absence ≠ ground truth absence.** Free-tier APIs miss things. An artist could be on MusicBrainz under a different spelling or have a Discogs entry indexed late.
-- **Pattern overfitting.** The signal taxonomy was developed against the Soul Over AI corpus, which has its own selection biases. We mitigate by re-investigating quarterly and by treating community-flagged data as lower-confidence than disclosure-confirmed data.
-- **Model drift.** Verdicts depend on the Claude model. We pin the model version in each record (`model: "claude-haiku-4-5-20251001"`) so a verdict can be re-run on the same model later for a clean compare.
+If you give several links, the verdict has to hold for all of them. That is only so if public sources tie them to one artist, or if each gets the same verdict by itself. Otherwise the answer is `unclear` and says what is known of each. Few sources know YouTube channels, so submit a page on Spotify or Apple Music alone if you have one.
 
-## Reproducibility
+What you submit is public: the name is the title of a run on GitHub, and the answer is on its page, with the artist pages it is about. Put nothing private into the notes. The sources are asked about the artist and learn nothing about you.
 
-Every verdict captures the inputs the agent saw and the tool calls it made (Phase 4 will surface this in the issue comment). The investigation can be replayed against the same model + tools and should produce a closely-matching verdict, modulo platform data drift between runs.
+[`data/investigations.jsonl`](../data/investigations.jsonl) holds 35 verdicts from May to July 2026. They come from a language model that saw nothing but such public data. What that shows is how new and how well documented an artist is, and a new human artist can look the same as a generated one. Read its `ai` and `likely_ai` as a reason to look closer, not as a finding.
+
+## YouTube
+
+The command that investigates an artist can show what a YouTube channel says about itself, if whoever runs it has a key for that. It uses YouTube API Services, so [YouTube's Terms of Service](https://www.youtube.com/t/terms) and [Google's Privacy Policy](http://www.google.com/policies/privacy) apply. The program only shows the text. It draws no conclusion from it and keeps nothing.
+
+## If an entry is wrong
+
+Open a [removal request](https://github.com/Meme-Theory/claudio-investigator/issues/new?template=remove.yml). Link the recordings, and anything that shows how they were made. The artist is then investigated again from the start, and the entry goes if the result no longer supports it. Requests are handled by hand for now.
 
 ## License
 

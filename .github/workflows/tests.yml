@@ -1,0 +1,33 @@
+name: Tests
+
+on:
+  pull_request:
+  push:
+    paths:
+      - 'investigator/**'
+      - 'scripts/**'
+      - 'tests/**'
+      - 'analysis/**'
+      - 'pyproject.toml'
+      - '.github/workflows/**'
+
+permissions:
+  contents: read
+
+# Unit tests with faked HTTP, and the audio check's release gates on the frozen recordings.
+# Needs no secrets.
+jobs:
+  pytest:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: pyproject.toml
+
+      - run: pip install -e ".[dev,audio]"
+
+      - run: pytest

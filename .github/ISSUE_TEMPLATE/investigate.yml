@@ -6,10 +6,9 @@ body:
   - type: markdown
     attributes:
       value: |
-        Thanks for submitting an artist for investigation. The bot will read
-        this issue, run an investigation, and post results as a comment within
-        a few minutes. High-confidence verdicts will auto-open a PR to add the
-        artist to the index.
+        Thanks for submitting an artist for investigation. Submissions are
+        handled by hand for now. A link to the artist's page helps most, because
+        artists share names.
   - type: input
     id: name
     attributes:
@@ -36,4 +35,4 @@ body:
     id: notes
     attributes:
       label: Submitter notes (optional)
-      description: Anything that made you suspect this artist? Specific tracks, album-art, lyrics, release patterns?
+      description: Anything that made you suspect this artist? Specific tracks, or something they said about using AI, with a link?

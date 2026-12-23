@@ -1,10 +1,8 @@
-# Signal Taxonomy
+# Markers in the run ledger
 
-The canonical marker list lives in `investigator/rubric.py` as `SIGNAL_MARKERS`. This document explains what each marker means, why it's a signal, and how to evidence it. If this file and `rubric.py` disagree, **`rubric.py` wins** — update this doc, not the code.
+[`data/investigations.jsonl`](../data/investigations.jsonl) holds verdicts that a language model gave in 2026 from an artist's metadata. It flagged markers, and this page says what each of them stands for. The investigation in [`SPEC.md`](SPEC.md) uses none of them.
 
-A marker is only flagged when the agent has direct evidence for it. Absence-as-evidence (e.g. no MusicBrainz entry) counts; speculation does not.
-
-The order in `SIGNAL_MARKERS` reflects empirical Phase 0 priors against the Soul Over AI corpus where the marker was testable, and dev-plan priors otherwise. Five markers carry SOA-measured lift ratios; nine are untested in SOA and await Phase 2 calibration data. See `CALIBRATION_NOTES.md` for the lift table.
+A marker was only flagged on direct evidence. Absence counted as evidence (no MusicBrainz entry), speculation did not. Five of them could be measured on the list of Soul Over AI. `CALIBRATION_NOTES.md` has the table.
 
 ## Catalog & ground-truth markers
 
@@ -93,15 +91,6 @@ The order in `SIGNAL_MARKERS` reflects empirical Phase 0 priors against the Soul
 **Why it's a signal:** Real artists explore but coherently. Catalogs that read as a tool demo (one of each genre) read as one.
 
 ---
-
-## Adding new markers
-
-A marker earns inclusion when it passes:
-1. **Lift > 2× in the Soul Over AI corpus** (or equivalent labeled set) — present in confirmed-AI entries at least twice as often as in human controls.
-2. **At least one cheap-to-collect path** — must be derivable from one or two tool calls.
-3. **Independence from existing markers** — co-occurrence with any existing marker must be <0.7 in the corpus. If it correlates higher than that, you're adding redundancy, not coverage.
-
-Promoting a draft marker to canonical means: add it to `SIGNAL_MARKERS` in `rubric.py`, mirror it here, and re-run the calibration set to verify no regression on existing tiers.
 
 ## Dropped from consideration
 

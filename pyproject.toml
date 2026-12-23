@@ -5,12 +5,12 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "claudio-investigator"
 version = "0.0.1"
-description = "Agent-driven public index of AI-generated music artists."
+description = "Public index of AI-generated music artists."
 readme = "README.md"
 requires-python = ">=3.12"
 license = { text = "MIT" }
 authors = [{ name = "ClAudio Investigator" }]
-keywords = ["ai-music", "music-metadata", "claude", "agents"]
+keywords = ["ai-music", "ai-music-detection", "music-metadata"]
 classifiers = [
     "Development Status :: 1 - Planning",
     "Programming Language :: Python :: 3.12",
@@ -18,18 +18,23 @@ classifiers = [
     "Topic :: Multimedia :: Sound/Audio :: Analysis",
 ]
 dependencies = [
-    "anthropic>=0.39.0",
     "pydantic>=2.6",
     "requests>=2.31",
     "python-dotenv>=1.0",
-    "click>=8.1",
+    "click>=8.1.4",
 ]
 
 [project.optional-dependencies]
+audio = [  # `claudio check` and `claudio artist`
+    "av>=19",  # the first that opens files whose tags are not UTF-8
+    "c2pa-python>=0.39",  # reads signed content labels
+    "numpy>=1.26",
+    "scipy>=1.11",
+]
 dev = [
     "pytest>=8.0",
-    "pytest-mock>=3.12",
     "responses>=0.25",
+    "pyyaml>=6.0.1",  # the tests read a workflow
     "ruff>=0.4",
     "mypy>=1.10",
 ]
@@ -38,6 +43,7 @@ analysis = [
     "numpy>=1.26",
     "matplotlib>=3.8",
     "jupyter>=1.0",
+    "scikit-learn>=1.10",  # trains the audio model
 ]
 
 [project.scripts]
@@ -46,6 +52,9 @@ claudio = "investigator.main:cli"
 [tool.setuptools.packages.find]
 include = ["investigator*"]
 exclude = ["tests*", "analysis*"]
+
+[tool.setuptools.package-data]
+investigator = ["audio_model.npz", "signers/*"]
 
 [tool.ruff]
 line-length = 100

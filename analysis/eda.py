@@ -8,7 +8,7 @@ Outputs:
 Re-runnable with `python analysis/eda.py`; outputs are deterministic given a
 fixed SOA snapshot and `RANDOM_SEED` below.
 
-Phase 0 exit criterion (per dev plan): priors are non-uniform, calibration set
+Phase 0 exit criterion: priors are non-uniform, calibration set
 is frozen, and `docs/CALIBRATION_NOTES.md` lists ≥3 concrete rubric changes
 that fall out of the data.
 """
@@ -36,7 +36,7 @@ HUMAN_CONTROLS = ROOT / "human_controls.json"
 
 # Deterministic sampling. Don't change unless deliberately re-freezing the set.
 RANDOM_SEED = 20260517
-TIER_SIZE = 50  # per the dev plan's five strata of 50 each
+TIER_SIZE = 50  # five strata of 50 each
 
 # SOA's marker enum — read from analysis/soul-over-ai/artist.schema.json.
 # Hard-coded here because we want the EDA to fail loudly if SOA's schema
@@ -161,7 +161,7 @@ def compute_disclosure_distribution(corpus: list[dict]) -> dict:
 
 
 def compute_shscore_population(corpus: list[dict]) -> dict:
-    """Verify dev-plan claim: shScore is null across the corpus."""
+    """Check that shScore is null across the corpus."""
     populated = sum(1 for e in corpus if e.get("shScore") is not None)
     return {
         "populated": populated,
@@ -205,7 +205,7 @@ def _make_calibration_entry(e: dict, tier: int, expected_label: str) -> dict:
 
 
 def build_calibration_set(corpus: list[dict], human_controls: list[dict] | None = None) -> list[dict]:
-    """Five-tier stratified sample per the dev plan.
+    """Five-tier stratified sample.
 
     Tiers 1–4 sampled from SOA. Tier 5 (human controls) sourced from a
     separate, manually curated `analysis/human_controls.json` file.
