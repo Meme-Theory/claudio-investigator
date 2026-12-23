@@ -52,10 +52,12 @@ docs/                 # SPEC.md, METHODOLOGY.md (public), SIGNALS.md (markers), 
 ### Artist investigation
 
 - **Look artists up by ID, never by name.** Where a source cannot tell which artist a page belongs to, ask for a better link.
+- **Use a page only if something ties it to the artist:** a source, songs in common, or the artist's record. A person may add a link to a record after comparing the pages.
+- **The rule counts songs, not recordings.** `songs()` in `resolve.py` puts the versions of one together.
 - **The numbers in `rule.py` come from measurements in the spec.** Change both together, and measure first.
 - **No verdict while a source cannot be read.** Wrap calls in `artist.reading(source)`, which notes the failure for the rule.
 - **Keep to each source's terms.** The table is in the spec, the pace is in `web.py`. Spotify, YouTube and Deezer give an ID from the link and nothing else.
-- **Submitters write tags and file names.** Of those, a record gets a title and fixed words for known generators, never a path, free text or a sharing code.
+- **Submitters write tags and file names.** All a record gets from them is fixed words for known generators, never a title, a path, other free text or a sharing code.
 - **No records of real artists in the repo** until the index opens. Tests use invented names.
 
 ### Audio check

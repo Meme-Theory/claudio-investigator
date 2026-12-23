@@ -16,7 +16,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, quote, urlsplit
 
 import pytest
 import requests
@@ -79,17 +79,19 @@ class Internet:
         if url.path == "/lookup":
             name, songs = self.songs.get(query["id"][0], ("", []))
             page = [{"wrapperType": "artist", "artistId": int(query["id"][0]), "artistName": name}] if name else []
-            found = {"results": page + songs}
+            found = {"results": page + songs[: int(query["limit"][0])]}
         elif url.path == "/search":
             term = query["term"][0].casefold()
             rows = [{"artistName": n, "artistLinkUrl": f"https://music.apple.com/us/artist/{i}?uo=4"} for i, (n, _) in self.songs.items() if term in n.casefold()]
             found = {"results": rows}
         elif url.path == "/ws/2/url":
             known = [a for a in query["resource"] if a in self.pages]
-            rows = [{"resource": a, "relations": [{"artist": self.entries[m]} for m in self.pages[a]]} for a in known]
+            # MusicBrainz answers with the encoded form of an address
+            rows = [{"resource": quote(a, safe=":/@"), "relations": [{"artist": self.entries[m]} for m in self.pages[a]]} for a in known]
             found = {"urls": rows} if len(query["resource"]) > 1 else (rows or [None])[0]
         elif url.path == "/ws/2/recording":
-            found = {"recordings": self.recordings.get(query["artist"][0], [])}
+            known = self.recordings.get(query["artist"][0], [])
+            found = {"recording-count": len(known), "recordings": known[: int(query["limit"][0])]}
         elif url.path.startswith("/ws/2/artist/"):
             found = self.entries.get(url.path.rsplit("/", 1)[1])
         elif url.netloc == "huggingface.co":
@@ -109,9 +111,9 @@ def internet(monkeypatch, tmp_path_factory) -> Iterator[Internet]:
     with responses.RequestsMock(assert_all_requests_are_fired=False) as mock:
         mock.add_callback(responses.GET, re.compile(r"https://.*"), callback=fake.answer)
         yield fake
-    lists._soul_over_ai.cache_clear()
+    lists.soul_over_ai.cache_clear()
 
 
 def use_soul_over_ai(monkeypatch, path: Path) -> None:
     monkeypatch.setattr(lists, "SOUL_OVER_AI", path)
-    lists._soul_over_ai.cache_clear()
+    lists.soul_over_ai.cache_clear()

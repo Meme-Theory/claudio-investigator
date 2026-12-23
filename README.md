@@ -30,15 +30,15 @@ python -m investigator.main artist LINK [FILE...]
 
 ```
 Example Artist
-  spotify 0ExampleArtist00000001, musicbrainz 0e7a4a5c-1111-4111-8111-111111111111, apple 1234567890
-  6 recordings from 2024 to 2025
+  musicbrainz 0e7a4a5c-1111-4111-8111-111111111111, spotify 0ExampleArtist00000001, apple 1234567890
+  6 songs from 2024 to 2025
 
 ai: most releases are generated
 
-  Was the audio generated?        most releases (a generator's mark in 3 of 3 recordings checked)
+  Was the audio generated?        most releases (a generator's mark in 3 of 3 songs checked)
   Is that disclosed?              none found (no statement by the artist in the sources read)
-  Is this page the artist's own?  own (MusicBrainz links it to one artist)
-  Is there a real performer?      unknown (no live shows, band memberships or older recordings found)
+  Is this page the artist's own?  own (MusicBrainz has no other artist there)
+  Is there a real performer?      unknown (no live shows, band memberships or body of older work found)
 
 Recordings checked
   2024-08-02   3:12  Paper Boats: generator fingerprint found, closest to suno (score 8.4, bar 0.5)
@@ -49,7 +49,7 @@ For a person
   Listen, and compare the files with what is published: Paper Boats, Glass Houses, Afterglow
 ```
 
-It asks Apple, MusicBrainz and two published lists of AI artists about the links, needs no API key, and uploads no audio. `--record FOLDER` keeps the evidence in a JSON file and builds on it the next time. The rule behind the verdict, with the measurements behind its numbers, is in [`docs/SPEC.md`](docs/SPEC.md).
+It asks Apple, MusicBrainz and two published lists of AI artists about the links, needs no API key, and uploads no audio. You can give links on several platforms. One that no source ties to the artist is named and not used, so that nobody is judged by somebody else's songs. `--record FOLDER` keeps the evidence in a JSON file and builds on it the next time. The rule behind the verdict, with the measurements behind its numbers, is in [`docs/SPEC.md`](docs/SPEC.md).
 
 ## What works today
 

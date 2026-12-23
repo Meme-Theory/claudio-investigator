@@ -72,7 +72,7 @@ def check(files: tuple[Path, ...], as_json: bool) -> None:
             row |= {"label": asdict(found.label) if found.label else None, "tag": found.tag}
             click.echo(json.dumps({"file": str(path), **row}))
         else:
-            click.echo(f"{path}: {found.summary()}")
+            click.echo(f"{click.format_filename(path)}: {found.summary()}")
     if failed:
         sys.exit(1)
 
@@ -106,18 +106,22 @@ def artist(sources: tuple[str, ...], folder: Path | None, as_json: bool) -> None
         for row in found:
             click.echo(f"  {row['name']:30s}  {row['genre']:20s}  {row['link']}")
         return
-    if missing := [str(file) for file in files if not file.is_file()]:
+    if missing := [click.format_filename(file) for file in files if not file.is_file()]:
         raise click.UsageError(f"no such file: {', '.join(missing)}")
 
     try:
-        from . import investigation
+        from . import investigation, record
     except ModuleNotFoundError as e:
         raise click.ClickException(f"{e.name} {NEEDS_AUDIO}") from e
     try:
         result = investigation.run(links, files, folder)
     except LinkError as e:
         raise click.UsageError(str(e)) from e
-    click.echo(json.dumps(result.record, ensure_ascii=False, indent=2) if as_json else result.summary())
+    except record.Damaged as e:
+        raise click.ClickException(str(e)) from e
+    click.echo(record.text(result.record) if as_json else result.summary())
+    if as_json and result.unmatched:
+        click.echo(f"Not counted, because no recording has this title and length: {', '.join(e.title for e in result.unmatched)}", err=True)
     if folder and not result.saved:
         click.echo("Not saved, because a source could not be read.", err=True)
     if not result.complete:
