@@ -26,12 +26,14 @@ It runs on your own machine, needs no API key and uploads nothing. A song takes 
 python -m investigator.main artist LINK [FILE...]
 ```
 
-`LINK` is the artist's page on Spotify, Apple Music, YouTube, Deezer or MusicBrainz. Without files, the command says which recordings to check, chosen at random. With files of them:
+`LINK` is the artist's page on Spotify, Apple Music, YouTube, Deezer or MusicBrainz. Without files, the command says which songs to check. They are chosen at random, and in the same order for everyone, so start at the top. With files of the first three:
 
 ```
-Example Artist
-  musicbrainz 0e7a4a5c-1111-4111-8111-111111111111, spotify 0ExampleArtist00000001, apple 1234567890
-  6 songs from 2024 to 2025
+Artist: Example Artist
+  - https://open.spotify.com/artist/0ExampleArtist00000001 (given)
+  - https://music.apple.com/us/artist/1234567890 (MusicBrainz)
+  - https://musicbrainz.org/artist/0e7a4a5c-1111-4111-8111-111111111111 (MusicBrainz)
+  - 6 songs from 2024 to 2025
 
 ai: most releases are generated
 
@@ -41,15 +43,15 @@ ai: most releases are generated
   Is there a real performer?      unknown (no live shows, band memberships or body of older work found)
 
 Recordings checked
-  2024-08-02   3:12  Paper Boats: generator fingerprint found, closest to suno (score 8.4, bar 0.5)
-  2025-02-07   2:48  Glass Houses: generator fingerprint found, closest to suno (score 8.5, bar 0.5)
-  2025-09-12   3:31  Afterglow: generator fingerprint found, closest to suno (score 7.2, bar 0.5)
+  - 2024-11-15   3:12  Slow River: generator fingerprint found, closest to suno (score 7.2, bar 0.5)
+  - 2025-02-07   2:48  Glass Houses: generator fingerprint found, closest to suno (score 8.5, bar 0.5)
+  - 2025-06-20   3:31  Northern Line: generator fingerprint found, closest to suno (score 8.4, bar 0.5)
 
 For a person
-  Listen, and compare the files with what is published: Paper Boats, Glass Houses, Afterglow
+  - Listen, and compare the files with what is published: Slow River, Glass Houses, Northern Line
 ```
 
-It asks Apple, MusicBrainz and two published lists of AI artists about the links, needs no API key, and uploads no audio. You can give links on several platforms. One that no source ties to the artist is named and not used, so that nobody is judged by somebody else's songs. `--record FOLDER` keeps the evidence in a JSON file and builds on it the next time. The rule behind the verdict, with the measurements behind its numbers, is in [`docs/SPEC.md`](docs/SPEC.md).
+It asks Apple, MusicBrainz and two published lists of AI artists about the links, needs no API key, and uploads no audio. You can give links on several platforms. If nothing shows that they belong to the same artist, the command stops, so that nobody is judged by somebody else's songs. Once you have compared the pages yourself, confirm it with `--same-artist`. `--record FOLDER` keeps the evidence in a JSON file and builds on it the next time. The rule behind the verdict, with the measurements behind its numbers, is in [`docs/SPEC.md`](docs/SPEC.md).
 
 ## What works today
 

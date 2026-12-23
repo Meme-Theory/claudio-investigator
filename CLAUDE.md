@@ -16,9 +16,11 @@ Public index of AI-generated music artists. GitHub-native: issues are submission
 ```
 investigator/         # Python package
   investigation.py    # one artist investigation: runs the steps below in order
-  resolve.py          # links -> artist and dated recordings
+  pages.py            # links to artist pages: one platform and one ID each
+  recordings.py       # titles, dates, versions of a song, and which recording a file is a copy of
+  resolve.py          # links -> the artist's pages and dated recordings
   lists.py            # published lists of AI artists
-  web.py              # HTTP for these two, at the pace each service allows
+  web.py              # HTTP for resolve.py and lists.py, at the pace each service allows
   credentials.py      # signed labels and tags in a file; signers/ holds the certificates it accepts
   audio.py            # the audio check; audio_model.npz holds its weights and bars
   rule.py             # findings -> four answers and a verdict
@@ -51,9 +53,11 @@ docs/                 # SPEC.md, METHODOLOGY.md (public), SIGNALS.md (markers), 
 
 ### Artist investigation
 
-- **Look artists up by ID, never by name.** Where a source cannot tell which artist a page belongs to, ask for a better link.
-- **Use a page only if something ties it to the artist:** a source, songs in common, or the artist's record. A person may add a link to a record after comparing the pages.
-- **The rule counts songs, not recordings.** `songs()` in `resolve.py` puts the versions of one together.
+- **Look artists up by ID, never by name.** Where a source cannot tell which artist a page belongs to, ask for a better link. `Artist.is_meant` is the one test of whether an entry somewhere is this artist.
+- **Use a page only if something ties it to the artist:** a source, songs in common, or a person who has compared the pages (`--same-artist`, or `ties` in the record). Never pass `--same-artist` on from a submission.
+- **A documented performer never gets `ai` or `likely_ai`**, whatever the audio, a list or a quote says.
+- **The rule counts songs, not recordings.** `songs()` in `recordings.py` puts the versions of one together.
+- **The order of the sample is fixed, and a skipped song never helps.** Whoever sends the files must not be able to choose the result.
 - **The numbers in `rule.py` come from measurements in the spec.** Change both together, and measure first.
 - **No verdict while a source cannot be read.** Wrap calls in `artist.reading(source)`, which notes the failure for the rule.
 - **Keep to each source's terms.** The table is in the spec, the pace is in `web.py`. Spotify, YouTube and Deezer give an ID from the link and nothing else.
@@ -130,7 +134,7 @@ the user has tokens for as of 2026-05-17):
 ### Resolved 2026-12-22
 
 - **Record format:** our own, in the spec. Soul Over AI's schema has no place for evidence. IDs are kept per platform as there, so entries can be matched.
-- **API response caching:** none in the artist investigation. One takes about six calls, and lists have to be current.
+- **API response caching:** none in the artist investigation. One takes six to ten calls, and lists have to be current.
 
 ### Pending
 
