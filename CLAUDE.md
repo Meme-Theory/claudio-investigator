@@ -7,7 +7,7 @@ Public index of AI-generated music artists. GitHub-native: issues are submission
 ## Current state
 
 - **Works:** the artist investigation from links and files (`claudio artist`), the audio check on files alone (`claudio check`), the answer for somebody who submits an artist (`claudio investigate`, run by `manual-investigate.yml`), and the frozen recordings and release gates behind the audio check (`analysis/audio/`, `tests.yml`).
-- **Not implemented:** `investigate-from-issue`, `reinvestigate-all`. `investigate.yml` and `reinvestigate.yml` call them, so they fail when they run.
+- **Not implemented:** `investigate-from-issue`, `reinvestigate-all`. `investigate.yml` and `reinvestigate.yml` call them, so they fail when they run. `reinvestigate.yml` has no schedule until its command exists.
 - **The index opens** when the gates have held through one new generator release. Until then `src/` stays empty.
 
 ## Repo layout

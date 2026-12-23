@@ -5,7 +5,7 @@ Subcommands:
   - artist              From links and audio files to a verdict on an artist. No API key.
   - investigate         What public sources say about an artist that somebody submitted, as JSON.
   - investigate-from-issue   Phase 3 — read ISSUE_BODY env, post comment + PR.
-  - reinvestigate-all   Phase 4 — quarterly cron entry point.
+  - reinvestigate-all   Phase 4 — investigate every entry in src/ again.
 
 Invoke as `python -m investigator.main <subcommand>` or via the `claudio`
 console script defined in pyproject.toml.
@@ -186,7 +186,7 @@ def reinvestigate_all(limit: int | None) -> None:
     """Phase 4 — walk src/*.json and re-investigate each entry.
 
     Verdicts can shift over time as platforms reveal more data (or wipe it).
-    Triggered by `.github/workflows/reinvestigate.yml` on cron.
+    Called by `.github/workflows/reinvestigate.yml`.
     """
     raise NotImplementedError("Phase 4 — implement after Phase 3 settles.")
 
