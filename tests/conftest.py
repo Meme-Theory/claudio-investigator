@@ -7,7 +7,6 @@ import re
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
 from urllib.parse import parse_qs, quote, urlsplit
 
 import pytest
@@ -28,24 +27,6 @@ class Clock:
 
     def sleep(self, seconds: float) -> None:
         self.now += seconds
-
-
-FIXTURE_DIR = Path(__file__).parent / "fixtures"
-
-
-@pytest.fixture
-def fixture_dir() -> Path:
-    return FIXTURE_DIR
-
-
-@pytest.fixture
-def load_fixture():
-    """Return a loader that reads JSON fixtures by filename."""
-
-    def _load(name: str) -> Any:
-        return json.loads((FIXTURE_DIR / name).read_text(encoding="utf-8"))
-
-    return _load
 
 
 @dataclass

@@ -18,7 +18,6 @@ classifiers = [
     "Topic :: Multimedia :: Sound/Audio :: Analysis",
 ]
 dependencies = [
-    "anthropic>=2.0,<3",
     "pydantic>=2.6",
     "requests>=2.31",
     "python-dotenv>=1.0",
@@ -34,9 +33,7 @@ audio = [  # `claudio check` and `claudio artist`
 ]
 dev = [
     "pytest>=8.0",
-    "pytest-mock>=3.12",
     "responses>=0.25",
-    "httpx2>=2.0",  # the SDK's HTTP layer; tests fake its transport
     "pyyaml>=6.0.1",  # the tests read a workflow
     "ruff>=0.4",
     "mypy>=1.10",

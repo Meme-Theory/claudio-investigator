@@ -1,8 +1,6 @@
-"""Pydantic schemas for verdicts and curated artist records.
+"""The form of the verdicts in data/investigations.jsonl. Only github_io.py still names these classes.
 
-The verdict shape is what the agent's `submit_verdict` tool produces.
-The record shape is what lands in `src/{slug}.json` and what `dist/artists.json`
-concatenates.
+An artist investigation keeps its record in the form that record.py defines.
 """
 
 from __future__ import annotations
@@ -15,12 +13,9 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 VerdictLabel = Literal["ai", "likely_ai", "unclear", "likely_human", "human"]
 EvidenceWeight = Literal["low", "medium", "high"]
 
-# Confidence is a discrete 4-bucket scale (see rubric SYSTEM_PROMPT rule 0).
-# The model is not calibrated well enough for a continuous 0.0-1.0 number to
-# carry meaning — outputting 0.87 vs 0.92 across runs for similar evidence is
-# fabrication. Enforcing the bucket set at the schema level means a verdict
-# with a non-bucket value (0.80, 0.85, 0.92, etc.) gets rejected at
-# Verdict() construction time and fed back through the agent's retry loop.
+# Confidence is a discrete 4-bucket scale. A language model is not calibrated
+# well enough for a continuous 0.0-1.0 number to carry meaning — outputting
+# 0.87 vs 0.92 across runs for similar evidence is fabrication.
 CONFIDENCE_BUCKETS: tuple[float, ...] = (0.50, 0.70, 0.90, 0.95)
 
 
