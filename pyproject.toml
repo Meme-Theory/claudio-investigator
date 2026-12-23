@@ -22,12 +22,12 @@ dependencies = [
     "pydantic>=2.6",
     "requests>=2.31",
     "python-dotenv>=1.0",
-    "click>=8.1",
+    "click>=8.1.4",
 ]
 
 [project.optional-dependencies]
 audio = [  # `claudio check` and `claudio artist`
-    "av>=14",
+    "av>=19",  # the first that opens files whose tags are not UTF-8
     "c2pa-python>=0.39",  # reads signed content labels
     "numpy>=1.26",
     "scipy>=1.11",

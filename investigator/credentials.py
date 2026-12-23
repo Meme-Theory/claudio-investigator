@@ -30,6 +30,15 @@ SIGNERS = Path(__file__).with_name("signers")
 GENERATORS = {"Google LLC", "OpenAI OpCo, LLC", "Producer.ai", "Stability AI US Services Corporation"}
 
 
+def one_line(text: str) -> str:
+    """Text from a file without line breaks and the codes that a terminal would obey.
+
+    Bytes that are not UTF-8 arrive here as surrogates. Most are Western European letters in old tags.
+    """
+    text = re.sub("[\ud800-\udfff]", lambda m: bytes([ord(m[0]) & 0xFF]).decode("cp1252", "replace"), text)
+    return re.sub(r"[\s\x00-\x1f\x7f-\x9f]+", " ", text).strip()
+
+
 # ---------- signed labels ----------
 
 
@@ -67,18 +76,32 @@ def _context() -> c2pa.Context:
 
 def label(path: str | Path) -> Label | None:
     """The signed label in a file, or None if it has none. Ogg and WebM files cannot carry one."""
+    damaged = Label(None, "unknown program", "an unknown signer", genuine=False, problem="it is damaged")
+    context = _context()
     try:
         with open(path, "rb") as f:
-            reader = c2pa.Reader.try_create(f, context=_context())
+            reader = c2pa.Reader.try_create(f, context=context)
             found = json.loads(reader.json()) if reader else None
     except c2pa.C2paError.NotSupported:
         return None
     except c2pa.C2paError:
-        return Label(None, "unknown program", "an unknown signer", genuine=False, problem="it is damaged")
-    return _read(found) if found else None
+        return damaged
+    try:
+        return _read(found, _is_sound(path)) if found else None
+    except (AttributeError, KeyError, TypeError):  # anyone can write a label, with anything in it
+        return damaged
 
 
-def _read(found: dict[str, Any]) -> Label:
+def _is_sound(path: str | Path) -> bool:
+    """Whether a file is a recording, and not a film or a picture. Covers have no frame rate."""
+    try:
+        with av.open(str(path)) as container:
+            return bool(container.streams.audio) and not any(s.average_rate for s in container.streams.video)
+    except av.FFmpegError:
+        return False
+
+
+def _read(found: dict[str, Any], is_sound: bool) -> Label:
     manifest = found["manifests"][found["active_manifest"]]
     program = (manifest.get("claim_generator_info") or [{}])[0].get("name") or manifest.get("claim_generator")
     signer = (manifest.get("signature_info") or {}).get("issuer") or "an unknown signer"
@@ -93,9 +116,11 @@ def _read(found: dict[str, Any]) -> Label:
         problem = "nothing shows that the certificate is genuine"
     elif signer not in GENERATORS:
         problem = "the signer may only be passing on what a user said"
+    elif not is_sound:
+        problem = "it is about a film or a picture, whatever the sound is"
     else:
         problem = None
-    return Label(_says(found, manifest), program or "unknown program", signer, found["validation_state"] == "Trusted", problem)
+    return Label(_says(found, manifest), one_line(program or "unknown program"), one_line(signer), found["validation_state"] == "Trusted", problem)
 
 
 def _says(found: dict[str, Any], active: dict[str, Any]) -> str | None:
@@ -134,7 +159,7 @@ class Tags:
     title: str | None = None
     isrc: str | None = None
     generator: str | None = None  # what points to a generator
-    seconds: float | None = None  # length of the file
+    seconds: float | None = None  # length, if there is sound
 
 
 def tags(path: str | Path) -> Tags:
@@ -144,7 +169,7 @@ def tags(path: str | Path) -> Tags:
             found = dict(container.metadata)
             for stream in container.streams.audio[:1]:
                 found |= stream.metadata
-            seconds = container.duration / av.time_base if container.duration else None
+            seconds = container.duration / av.time_base if container.duration and container.streams.audio else None
     except (av.FFmpegError, OSError):
         return Tags()
     found = {name.lower(): value.strip() for name, value in found.items()}
@@ -153,4 +178,4 @@ def tags(path: str | Path) -> Tags:
         None,
     )
     isrc = (found.get("isrc") or found.get("tsrc") or "").replace("-", "").upper()
-    return Tags(found.get("title") or None, isrc or None, generator, seconds)
+    return Tags(one_line(found.get("title", "")) or None, isrc or None, generator, seconds)
