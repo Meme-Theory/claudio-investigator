@@ -39,10 +39,7 @@ dev = [
     "mypy>=1.10",
 ]
 analysis = [
-    "pandas>=2.2",
     "numpy>=1.26",
-    "matplotlib>=3.8",
-    "jupyter>=1.0",
     "scikit-learn>=1.10",  # trains the audio model
 ]
 
