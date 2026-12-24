@@ -2,7 +2,17 @@
 
 [`data/investigations.jsonl`](../data/investigations.jsonl) holds verdicts that a language model gave in 2026 from an artist's metadata. It flagged markers, and this page says what each of them stands for. The investigation in [`SPEC.md`](SPEC.md) uses none of them.
 
-A marker was only flagged on direct evidence. Absence counted as evidence (no MusicBrainz entry), speculation did not. Five of them could be measured on the list of Soul Over AI. `CALIBRATION_NOTES.md` has the table.
+A marker was only flagged on direct evidence. Absence counted as evidence (no MusicBrainz entry), speculation did not.
+
+Five of them could be measured on the list of Soul Over AI. The "lift" says how many times as often a marker is given to the 236 artists whose disclosure is "confirmed" or "full" as to the 959 without one:
+
+| Marker | Lift |
+|---|---|
+| `2024-onwards` | 1.87 |
+| `ai-visuals` | 1.32 |
+| `inconsistent-style` | 1.19 |
+| `high-output` | 1.07 |
+| `anonymous` | 1.00 |
 
 ## Catalog & ground-truth markers
 

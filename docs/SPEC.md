@@ -22,7 +22,7 @@ ClAudio Investigator is a public index of music artists whose releases are AI-ge
 | `manual-investigate.yml`: the steps below without audio, for artists that somebody submits | works |
 | Frozen recordings and release gates: `analysis/audio/`, run by `tests.yml` | works |
 | Public index, with a way to contest an entry | when the gates have held through one new generator release. No record made by these steps is in this repository before that |
-| Issue forms and the quarterly re-check | the workflows exist, the commands they call do not |
+| Issue forms and the quarterly re-check | the workflows exist, the commands they call do not. The re-check has no schedule until its command exists |
 
 ## How an investigation works
 

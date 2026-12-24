@@ -93,11 +93,11 @@ Nothing needs an API key. [`.env.example`](.env.example) lists two optional sett
 investigator/         the artist investigation and the audio check
 scripts/              audio_set.py: add recordings, train the audio model, report results
 analysis/audio/       the recordings behind the audio check, as measurements
-analysis/             a copy of Soul Over AI's data, the reading of its quotes, and statistics
+analysis/             a copy of Soul Over AI's data, and the reading of its quotes
 data/                 investigations.jsonl, verdicts from metadata alone, May to July 2026
 src/                  curated per-artist records ({slug}.json)
 dist/                 generated artists.json (built, not edited)
-docs/                 SPEC, METHODOLOGY, SIGNALS, CALIBRATION_NOTES
+docs/                 SPEC, METHODOLOGY, SIGNALS
 .github/workflows/    tests, manual-investigate, build-index, investigate, reinvestigate
 tests/                pytest and fixtures
 ```
@@ -115,7 +115,7 @@ Downstream uses of the database must attribute as: *"Contains information from C
 
 Data by others, each under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/):
 
-- [Soul Over AI](https://souloverai.com), a list of AI artists: a copy in `analysis/soul-over-ai/`. In `analysis/`, what the quotes in it mean, and statistics.
+- [Soul Over AI](https://souloverai.com), a list of AI artists: a copy in `analysis/soul-over-ai/`, and what the quotes in it mean in `analysis/soul-over-ai-quotes.json`.
 - [loved.music AI artists](https://huggingface.co/datasets/VernonLovedMusic/loved-music-ai-artists), a list by the team of loved.music: read at every investigation, no copy here.
 - The [C2PA trust lists](https://github.com/c2pa-org/conformance-public): unchanged copies in `investigator/signers/`.
 

@@ -1,9 +1,7 @@
-name: Quarterly Re-investigation
+name: Re-investigation
 
+# It has no schedule, because `reinvestigate-all` is not written yet. Until then every run fails.
 on:
-  schedule:
-    # 06:00 UTC on the 1st of every third month (Jan/Apr/Jul/Oct).
-    - cron: '0 6 1 */3 *'
   workflow_dispatch:
     inputs:
       limit:
