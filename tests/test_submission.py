@@ -153,6 +153,16 @@ def test_the_verdict_can_be_about_the_new_songs_only(internet):
     assert "since 2024-05-17" in found["verdict"]["reasoning"] and found["since"] is None, "nor if a source fails after the first page"
 
 
+@pytest.mark.parametrize("date", ["2024", "2024-02"])
+def test_since_says_no_more_than_the_source(internet, date):
+    """MusicBrainz often has only a year or a month."""
+    internet.album("111", "Some Name", [f"Old {i}" for i in range(6)], released="2005-05-17")
+    internet.album("111", "Some Name", [f"New {i}" for i in range(9)])
+    internet.artist(MB, "Some Name", (APPLE,))
+    internet.recordings[MB] = [{"title": "The First New One", "first-release-date": date, "length": 200_000}]
+    assert answer("Some Name", [APPLE])["since"] == date
+
+
 # ---------- the name ----------
 
 

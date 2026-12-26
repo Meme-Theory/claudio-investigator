@@ -224,7 +224,7 @@ Computed with this code from Apple's song lists and, in the last row, MusicBrain
 
 `--record FOLDER` keeps one JSON file per artist, named after a platform ID. It holds the artist's pages with what ties them, the four answers and the verdict with their reasons, the listings, the artist's statements, and every recording with its date, length, ISRCs, pages and place in the sample. For each copy that was checked it has the score, label, tag, SHA-256 and measurement. The measurement is about 1 kB, and with it the copy is scored again by the current model, so a retrained model can be applied without the audio.
 
-If the verdict is only about the songs since a silence, `since` has the day. The record then says nothing about the earlier songs or whoever made them, even if a page in it is theirs. `ids` are the artist's IDs for others to use. In this case they are only the pages that list the new songs, and those that something other than the MusicBrainz entry ties to them. The others can be the earlier artist's.
+If the verdict is only about the songs since a silence, `since` has the date of the first one, as far as it is known. The record then says nothing about the earlier songs or whoever made them, even if a page in it is theirs. `ids` are the artist's IDs for others to use. In this case they are only the pages that list the new songs, and those that something other than the MusicBrainz entry ties to them. The others can be the earlier artist's.
 
 A later run on the same artist builds on the record:
 
@@ -301,7 +301,7 @@ Without audio, `ai` and `likely_ai` can only come from the two lists and the quo
 
 ## Contract with meme-engine-web
 
-`meme-engine-web` starts `manual-investigate.yml` on `main`, with the inputs `artist_name` and, if there are any, `youtube_url`, `apple_url` and `notes`. The workflow also takes `spotify_url`. The page finds its run by the title `Investigate: <artist>`, waits up to five minutes for it to succeed, and reads `verdict.json` from the artifact `verdict-{run_id}`:
+`meme-engine-web` starts `manual-investigate.yml` on `main`, with the inputs `artist_name` and, if there are any, `youtube_url`, `apple_url` and `notes`. The workflow also takes `spotify_url`. The page takes the run's ID from GitHub's reply, waits up to five minutes for the run to succeed, and reads `verdict.json` from the artifact `verdict-{run_id}`:
 
 ```json
 {
@@ -322,5 +322,5 @@ Without audio, `ai` and `likely_ai` can only come from the two lists and the quo
 Neither side can change any of this alone. `tests/test_workflows.py` and `tests/test_submission.py` check ours.
 
 - `confidence` is always empty, because nothing here measures one. It, `markers` and `budget` are there because the page reads them.
-- `since` is a day if the verdict is only about the songs from then on. Whoever shows the verdict must show the day too, because the rest of the artist's page can be somebody else's.
+- `since` is there if the verdict is only about the songs from then on: `2024-05-17`, or only `2024-05` or `2024` if no source knows the day. Whoever shows the verdict must show this date too, because the rest of the artist's page can be somebody else's.
 - Names, titles and quotes come from strangers. Whoever shows them must escape them.

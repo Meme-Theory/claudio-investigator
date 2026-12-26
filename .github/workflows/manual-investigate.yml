@@ -2,8 +2,8 @@ name: Manual investigation
 
 # Says what public sources know about an artist. No audio and no language model: see "Submissions" in docs/SPEC.md.
 #
-# meme-engine-web starts this for anyone who fills in its form. It finds the run by the title below and reads verdict.json
-# from the artifact. "Contract with meme-engine-web" in the spec lists what cannot change without that side.
+# meme-engine-web starts this for anyone who fills in its form. It takes the run's ID from GitHub's reply and reads
+# verdict.json from the artifact. "Contract with meme-engine-web" in the spec lists what cannot change without that side.
 run-name: "Investigate: ${{ inputs.artist_name }}"
 
 on:

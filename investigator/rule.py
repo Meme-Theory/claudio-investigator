@@ -56,7 +56,7 @@ class Decision:
     disclosed: Answer
     page: Answer
     performer: Answer
-    since: str | None = None  # the verdict is only about the songs from this day on, whoever made those before
+    since: str | None = None  # the verdict is only about the songs from this day, month or year on, whoever made those before
     for_a_person: list[str] = field(default_factory=list)
 
 

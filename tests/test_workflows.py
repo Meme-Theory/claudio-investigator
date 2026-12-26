@@ -62,7 +62,6 @@ def run(job, tmp_path):
 
 
 def test_the_page_can_start_it_and_find_the_answer(workflow, job):
-    assert workflow["run-name"] == "Investigate: ${{ inputs.artist_name }}"
     assert workflow["on"].keys() == {"workflow_dispatch"}
     inputs = workflow["on"]["workflow_dispatch"]["inputs"]
     assert inputs.keys() == {"artist_name", "spotify_url", "youtube_url", "apple_url", "notes"}
@@ -83,7 +82,7 @@ def test_strangers_start_it(workflow, job):
     assert look_up.keys() == {"name", "env", "run"} and look_up["env"].keys() == {"MUSICBRAINZ_USER_AGENT"} and show.keys() == {"name", "run"}
 
     used = {part: set(re.findall(r"\$\{\{\s*(.*?)\s*\}\}", str(part_of))) for part, part_of in {"all": workflow, "job": job, "scripts": [look_up["run"], show["run"]]}.items()}
-    assert used["all"] == used["job"] | {"inputs.artist_name"}, "which the page looks for in the title"
+    assert used["all"] == used["job"] | {"inputs.artist_name"}, "which is in the title of the run"
     assert used["job"] == {"github.repository", "github.run_id"}, "GitHub shows everybody what a step is given"
     assert not used["scripts"], "what strangers type must not be part of one"
 

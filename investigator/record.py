@@ -135,7 +135,7 @@ def build(artist: Artist, decision: Decision, today: str) -> dict[str, Any]:
         "artist": artist.name,
         "verdict": decision.verdict.value,
         "because": decision.verdict.because,
-        "since": decision.since,  # if the verdict is only about the songs from that day on
+        "since": decision.since,  # if the verdict is only about the songs from then on
         "investigated": today,
         "ids": artist.ids_since_the_silence if decision.since else artist.ids,
         "pages": {page.link: because for page, because in pages.items()},
